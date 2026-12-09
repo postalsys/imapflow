@@ -98,9 +98,11 @@ describe('imapkit quirks: Microsoft 365', () => {
                     return 'throttled';
                 }
             };
-            let opened = await step(() => client.mailboxOpen('INBOX'));
-            if (opened === 'throttled') {
-                opened = await client.mailboxOpen('INBOX');
+            // a seed may throttle SELECT more than once in a row, so retry until it opens
+            let opened: any = 'throttled';
+            for (let attempt = 1; opened === 'throttled'; attempt++) {
+                assert.ok(attempt < 5, 'opened within a few attempts');
+                opened = await step(() => client.mailboxOpen('INBOX'));
             }
             assert.equal(opened.exists, 3);
             // FETCH retries on its own, so the data always arrives
