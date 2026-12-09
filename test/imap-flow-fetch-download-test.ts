@@ -1273,6 +1273,25 @@ describe('imap-flow-fetch-download', () => {
         assert.equal(res['2'].content.toString(), 'right');
         assert.equal(calls, 3);
     });
+    it('DownloadMany: an empty answer for a message asked by UID is asked again', async () => {
+        let client = makeClient();
+        let calls = 0;
+        client.fetchOne = async () => {
+            calls++;
+            // the data of a late answer (Apache James) lands in the next request
+            if (calls === 1) {
+                return false;
+            }
+            let bodyParts = new Map([
+                ['2.mime', Buffer.from('Content-Type: text/plain\r\n\r\n')],
+                ['2', Buffer.from('late')]
+            ]);
+            return { uid: 7, bodyParts };
+        };
+        let res: any = await client.downloadMany('7', ['2'], { uid: true });
+        assert.equal(res['2'].content.toString(), 'late');
+        assert.equal(calls, 2);
+    });
     it('Download: charset pipeline forwards a mid-stream fetch error', async () => {
         let client = makeClient();
         let mime = Buffer.from('Content-Type: text/plain; charset=iso-8859-1\r\nContent-Disposition: inline\r\n\r\n');
