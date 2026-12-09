@@ -84,7 +84,7 @@
         "eslint-config-prettier": "10.2.0",
         "events": "3.3.0",
         "globals": "17.15.0",
-        "imapkit": "6.4.0",
+        "imapkit": "6.4.1",
         "playwright-core": "1.65.2",
         "prettier": "3.10.2",
         "process": "0.11.10",
