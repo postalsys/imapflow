@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.12.4](https://github.com/postalsys/imapflow/compare/v2.12.3...v2.12.4) (2026-12-13)
+
+
+### Bug Fixes
+
+* remove quadratic regular expressions from header and response parsing ([e8a587a](https://github.com/postalsys/imapflow/commit/e8a587af573e12cdb7e3d7be8d6b33fdcf0acbb3))
+
 ## [2.12.3](https://github.com/postalsys/imapflow/compare/v2.12.2...v2.12.3) (2026-12-13)
 
 
