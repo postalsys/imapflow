@@ -65,6 +65,10 @@ const partialStarts = (requests: BodyPartRequest[]): Map<string, number> => {
 // exist, is empty
 const MAX_FETCH_ATTEMPTS = 3;
 
+// Pause before the NOOP that lets a selected session hear of a new message, times the attempt:
+// WildDuck queues that news about 100 ms after the message is stored
+const NOOP_RETRY_DELAY = 150;
+
 /** What an answer must match to be taken as the answer to a request */
 interface ExpectedAnswer {
     /** UID of the message, when the request addressed it by UID */
@@ -117,6 +121,16 @@ async function fetchExpected(
             // it shows up in the answer to the repeated request. A message that is really gone
             // answers empty every time, and the caller reports it.
             client.log.warn({ msg: 'Server answered a request for an existing message with no data, asking again', attempt, cid: client.id });
+            if (options.uid) {
+                // Or the message arrived after this session last heard from the server: a
+                // session that stays selected learns of a new message only at a command boundary
+                // (WildDuck, Ethereal), and FETCH is not one, so a UID FETCH of it answers empty
+                // however often it is repeated. NOOP is that boundary, a moment after the message
+                // was stored. Only for a request by UID, as an EXPUNGE it reports would move the
+                // sequence numbers of a request by number
+                await new Promise(resolve => setTimeout(resolve, NOOP_RETRY_DELAY * attempt));
+                await client.noop().catch(err => client.log.debug({ msg: 'NOOP before asking again failed', err, cid: client.id }));
+            }
             continue;
         }
         if (!response || !isForeignAnswer(response, expected)) {

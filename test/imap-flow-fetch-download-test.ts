@@ -1292,6 +1292,63 @@ describe('imap-flow-fetch-download', () => {
         assert.equal(res['2'].content.toString(), 'late');
         assert.equal(calls, 2);
     });
+    it('DownloadMany: a session that missed a new message hears of it with NOOP before asking again', async () => {
+        // WildDuck (Ethereal) tells a selected session of a new message only at a command boundary,
+        // which FETCH is not: without the NOOP every repeated UID FETCH answers empty
+        let client = makeClient();
+        let known = false;
+        let commands: string[] = [];
+        client.noop = async () => {
+            commands.push('NOOP');
+            known = true;
+        };
+        client.fetchOne = async () => {
+            commands.push('FETCH');
+            if (!known) {
+                return false;
+            }
+            let bodyParts = new Map([
+                ['2.mime', Buffer.from('Content-Type: text/plain\r\n\r\n')],
+                ['2', Buffer.from('new')]
+            ]);
+            return { uid: 9, bodyParts };
+        };
+        let res: any = await client.downloadMany('9', ['2'], { uid: true });
+        assert.equal(res['2'].content.toString(), 'new');
+        assert.deepEqual(commands, ['FETCH', 'NOOP', 'FETCH']);
+    });
+    it('DownloadMany: a request by sequence number does not NOOP, as an EXPUNGE would move it', async () => {
+        let client = makeClient();
+        let noops = 0;
+        client.noop = async () => {
+            noops++;
+        };
+        client.fetchOne = async () => false;
+        await client.downloadMany('3', ['2'], {});
+        assert.equal(noops, 0);
+    });
+    it('Download: a failing NOOP before asking again is not an error of its own', async () => {
+        let client = makeClient();
+        let calls = 0;
+        client.noop = async () => {
+            throw new Error('connection reset');
+        };
+        client.fetchOne = async () => {
+            calls++;
+            if (calls < 3) {
+                return false;
+            }
+            let bodyParts = new Map([
+                ['2.mime', Buffer.from('Content-Type: text/plain\r\n\r\n')],
+                ['2', Buffer.from('late')]
+            ]);
+            return { uid: 4, bodyParts };
+        };
+        // the NOOP failure is logged and the request is asked again; the third answer arrives
+        let res: any = await client.downloadMany('4', ['2'], { uid: true });
+        assert.equal(res['2'].content.toString(), 'late');
+        assert.equal(calls, 3);
+    });
     it('Download: charset pipeline forwards a mid-stream fetch error', async () => {
         let client = makeClient();
         let mime = Buffer.from('Content-Type: text/plain; charset=iso-8859-1\r\nContent-Disposition: inline\r\n\r\n');
