@@ -200,6 +200,24 @@ async function refetchDroppedSections(
 }
 
 /**
+ * Normalizes a Content-Transfer-Encoding value: drops a trailing comment such as
+ * `base64 (encoded)` and lowercases the rest. Scans once instead of using a
+ * regular expression, because the header comes from the message sender and a
+ * pattern like `/\(.*\)/g` takes quadratic time on a long run of `(`.
+ *
+ * @param value - Content-Transfer-Encoding value
+ * @returns The normalized encoding name
+ */
+function normalizeTransferEncoding(value: string): string {
+    let start = value.indexOf('(');
+    let end = value.lastIndexOf(')');
+    if (start >= 0 && end > start) {
+        value = value.slice(0, start) + value.slice(end + 1);
+    }
+    return value.toLowerCase().trim();
+}
+
+/**
  * Implements ImapFlow.download(), see its documentation
  *
  * @param client - Connection to download from
@@ -429,10 +447,7 @@ export async function downloadMessage(
         }
 
         if (transferEncoding.value) {
-            meta.encoding = transferEncoding.value
-                .replace(/\(.*\)/g, '')
-                .toLowerCase()
-                .trim();
+            meta.encoding = normalizeTransferEncoding(transferEncoding.value);
         }
 
         if (disposition.value) {
@@ -836,10 +851,7 @@ export async function downloadMessageParts(
             }
 
             if (transferEncoding.value) {
-                meta.encoding = transferEncoding.value
-                    .replace(/\(.*\)/g, '')
-                    .toLowerCase()
-                    .trim();
+                meta.encoding = normalizeTransferEncoding(transferEncoding.value);
             }
 
             if (disposition.value) {

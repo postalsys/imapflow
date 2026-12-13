@@ -294,6 +294,41 @@ describe('imap-flow-fetch-download', () => {
         let data: any = await collect(content);
         assert.equal(data.toString(), 'Hello World');
     });
+    it('Download: a comment in Content-Transfer-Encoding is dropped', async () => {
+        let client = makeClient();
+        let mime = Buffer.from('Content-Type: text/plain\r\nContent-Transfer-Encoding: BASE64 (encoded (twice)) \r\n\r\n');
+        let encoded = Buffer.from((libbase64 as any).encode(Buffer.from('Hello World')));
+        client.fetchOne = async () => {
+            let bodyParts = new Map();
+            bodyParts.set('2.mime', mime);
+            bodyParts.set('2', encoded);
+            return { uid: 1, size: encoded.length, bodyParts };
+        };
+        let { meta, content }: any = await client.download('1', '2', { chunkSize: 1024 });
+        assert.equal(meta.encoding, 'base64');
+        assert.equal((await collect(content)).toString(), 'Hello World');
+        let res: any = await client.downloadMany('1', ['2']);
+        assert.equal(res['2'].meta.encoding, 'base64');
+        assert.equal(res['2'].content.toString(), 'Hello World');
+    });
+    it('Download: a long run of ( in Content-Transfer-Encoding is handled in linear time', async () => {
+        let client = makeClient();
+        // a quadratic pattern such as /\(.*\)/g needs many seconds for this header
+        let value = '7bit ' + '('.repeat(500_000) + ' x';
+        let mime = Buffer.from(`Content-Type: text/plain\r\nContent-Transfer-Encoding: ${value}\r\n\r\n`);
+        client.fetchOne = async () => {
+            let bodyParts = new Map();
+            bodyParts.set('2.mime', mime);
+            bodyParts.set('2', Buffer.from('hello'));
+            return { uid: 1, size: 5, bodyParts };
+        };
+        let started = Date.now();
+        let { meta, content }: any = await client.download('1', '2', { chunkSize: 1024 });
+        assert.ok(Date.now() - started < 500, `took ${Date.now() - started}ms`);
+        // with no closing parenthesis there is no comment to drop
+        assert.equal(meta.encoding, value.toLowerCase());
+        await collect(content);
+    });
     it('Download: binary-fetched part skips the client-side transfer decoding', async () => {
         let client = makeClient();
         // BINARY fetch (RFC 3516, FETCH side folded into IMAP4rev2): the server

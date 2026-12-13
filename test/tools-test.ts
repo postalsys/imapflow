@@ -1290,6 +1290,19 @@ describe('tools', () => {
         assert.ok(result.binaryParts.has('1'), 'BINARY-answered part is recorded');
         assert.ok(!result.binaryParts.has('2'), 'BODY-answered part is not recorded');
     });
+    it('Tools: formatMessageResponse keys a HEADER.FIELDS section by the part before .fields', async () => {
+        let untagged = await parser('* 1 FETCH (UID 7 BODY[1.HEADER.FIELDS (SUBJECT)] {4}\r\n)', { literals: [Buffer.from('AAAA')] });
+        let result: any = await tools.formatMessageResponse(untagged, {} as any);
+        assert.deepEqual([...result.bodyParts.keys()], ['1.header']);
+    });
+    it('Tools: formatMessageResponse handles a section key of many .fields in linear time', async () => {
+        // the line separator stopped /\.fields.*$/g from matching, so it backtracked from every ".fields"
+        let untagged = await parser(`* 1 FETCH (UID 7 BODY[1${'.fields'.repeat(30000)} ] {4}\r\n)`, { literals: [Buffer.from('AAAA')] });
+        let started = Date.now();
+        let result: any = await tools.formatMessageResponse(untagged, {} as any);
+        assert.ok(Date.now() - started < 500, `took ${Date.now() - started}ms`);
+        assert.ok(!result.bodyParts.keys().next().value.includes('.fields'));
+    });
     it('Tools: formatMessageResponse leaves binaryParts unset for plain BODY fetches', async () => {
         let untagged = await parser('* 1 FETCH (UID 8 BODY[1] {4}\r\n)', { literals: [Buffer.from('CCCC')] });
         let result: any = await tools.formatMessageResponse(untagged, {} as any);

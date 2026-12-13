@@ -162,6 +162,22 @@ async function authOauth(connection: ImapFlow, username: string, accessToken: st
 }
 
 /**
+ * Strips the trailing colons and null bytes some servers append to an AUTH=LOGIN prompt.
+ * A loop rather than `/[:\x00]*$/`, which takes quadratic time on a long run of colons
+ * that does not end the string.
+ *
+ * @param question - Decoded server prompt
+ * @returns The prompt without the trailing characters
+ */
+function stripPromptSuffix(question: string): string {
+    let end = question.length;
+    while (end > 0 && (question[end - 1] === ':' || question[end - 1] === '\x00')) {
+        end--;
+    }
+    return question.slice(0, end);
+}
+
+/**
  * Authenticates using the SASL LOGIN mechanism.
  *
  * @param connection - IMAP connection instance
@@ -179,13 +195,13 @@ async function authLogin(connection: ImapFlow, username: string, password: strin
         let response = await connection.exec('AUTHENTICATE', [{ type: 'ATOM', value: 'LOGIN' }], {
             onPlusTag: async (resp: ImapResponse) => {
                 // Decode the server's base64 challenge to determine what it's asking for.
-                // Strip trailing colons and null bytes (\x00) that some servers append to the prompt.
                 let question =
                     resp.attributes && resp.attributes[0] && resp.attributes[0].type === 'TEXT'
-                        ? Buffer.from(resp.attributes[0].value as string, 'base64')
-                              .toString()
-                              .toLowerCase()
-                              .replace(/[:\x00]*$/, '')
+                        ? stripPromptSuffix(
+                              Buffer.from(resp.attributes[0].value as string, 'base64')
+                                  .toString()
+                                  .toLowerCase()
+                          )
                         : '';
 
                 // Some servers send an empty first challenge, which by SASL LOGIN convention asks for the username

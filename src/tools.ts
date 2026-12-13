@@ -1048,7 +1048,8 @@ export async function formatMessageResponse(
                 let match = key.match(/(body|binary)\[/i);
                 if (match) {
                     let partKey = key.replace(/^(body|binary)\[|]$/gi, '');
-                    partKey = partKey.replace(/\.fields.*$/g, '');
+                    // a string split, not /\.fields.*$/g, which is quadratic on a key of many ".fields"
+                    partKey = partKey.split('.fields', 1)[0];
 
                     let value = getBuffer(attribute) as Buffer;
                     if (partKey === 'header') {

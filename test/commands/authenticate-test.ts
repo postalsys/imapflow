@@ -526,6 +526,51 @@ describe('commands/authenticate', () => {
         assert.equal(writtenValues[0], 'testuser');
         assert.equal(writtenValues[1], 'testpass');
     });
+    it('Commands: authenticate with LOGIN strips trailing colons and null bytes from the prompts', async () => {
+        let writtenValues: any[] = [];
+        const connection = createMockConnection({
+            state: 1,
+            capabilities: new Map([['AUTH=LOGIN', true]]),
+            authCapabilities: new Map(),
+            exec: async (cmd: any, args: any, opts: any) => {
+                for (let prompt of ['Username:\x00', 'Password::\x00:']) {
+                    await opts.onPlusTag({ attributes: [{ type: 'TEXT', value: Buffer.from(prompt).toString('base64') }] });
+                }
+                return { next: () => {} };
+            },
+            write: (data: any) => writtenValues.push(Buffer.from(data, 'base64').toString()),
+            log: { debug: () => {}, warn: () => {}, trace: () => {} }
+        });
+
+        await authenticateCommand(connection, 'user', { password: 'pass' });
+        assert.deepEqual(writtenValues, ['user', 'pass']);
+    });
+    it('Commands: authenticate with LOGIN handles a long run of colons in a prompt in linear time', async () => {
+        let written: any[] = [];
+        let started = 0;
+        let elapsed = 0;
+        const connection = createMockConnection({
+            state: 1,
+            capabilities: new Map([['AUTH=LOGIN', true]]),
+            authCapabilities: new Map(),
+            exec: async (cmd: any, args: any, opts: any) => {
+                // /[:\x00]*$/ needed many seconds for a run of colons that does not end the prompt
+                started = Date.now();
+                await opts.onPlusTag({ attributes: [{ type: 'TEXT', value: Buffer.from(':'.repeat(200000) + 'x').toString('base64') }] });
+                elapsed = Date.now() - started;
+                let err: any = new Error('Command failed');
+                err.responseStatus = 'BAD';
+                throw err;
+            },
+            write: (data: any) => written.push(data),
+            log: { debug: () => {}, warn: () => {}, trace: () => {} }
+        });
+
+        await assert.rejects(authenticateCommand(connection, 'user', { password: 'pass' }), (err: any) => err.authenticationFailed === true);
+        assert.ok(elapsed < 500, `took ${elapsed}ms`);
+        // an unknown question is cancelled
+        assert.deepEqual(written, ['*']);
+    });
     it('Commands: authenticate with LOGIN cancels the exchange on an unknown question', async () => {
         let written: any[] = [];
         const connection = createMockConnection({
