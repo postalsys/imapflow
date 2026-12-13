@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.12.3](https://github.com/postalsys/imapflow/compare/v2.12.2...v2.12.3) (2026-12-13)
+
+
+### Bug Fixes
+
+* let a selected session hear of a new message before asking a UID FETCH again ([7e010f7](https://github.com/postalsys/imapflow/commit/7e010f70b7ec1fd0be6e83ceb5539b8a37941d19))
+
 ## [2.12.2](https://github.com/postalsys/imapflow/compare/v2.12.1...v2.12.2) (2026-11-20)
 
 
