@@ -283,6 +283,41 @@ describe('imapkit UIDONLY: servers without it', () => {
         await assert.rejects(kit.connect({ uidOnly: true }), (err: any) => err.code === 'UidOnlyNotSupported');
     });
 
+    it("takes the mode where the server offers it with uidOnly: 'auto'", async t => {
+        const kit = await start(t, 'Yahoo');
+        const client = await kit.connect({ uidOnly: 'auto' });
+        assert.equal(client.uidOnly, true);
+        assert.ok(client.enabled.has('UIDONLY'));
+        await client.mailboxOpen('INBOX');
+        // a UIDONLY session like any other: paged, and sequence numbers are refused
+        assert.deepEqual(await client.search({}, { uid: true }), ALL_UIDS);
+        await assert.rejects(client.search({ seen: true }), (err: any) => err.code === 'UidRequired');
+        await client.logout();
+    });
+
+    it("stays a regular session with uidOnly: 'auto' when the server does not offer the mode", async t => {
+        const kit = await startImapKit(t, { server: { plugins: ['ENABLE', 'UIDPLUS'], storage: storage() } });
+        const client = await kit.connect({ uidOnly: 'auto' });
+        assert.equal(client.uidOnly, false);
+        assert.ok(!kit.sent(/ENABLE .*UIDONLY/));
+        await client.mailboxOpen('INBOX');
+        // sequence numbers work as ever
+        assert.equal((await client.fetchAll('1:3', { uid: true })).length, 3);
+        assert.equal((await client.search({ seen: true })).length, 4);
+        await client.logout();
+    });
+
+    it("stays a regular session with uidOnly: 'auto' when ENABLE UIDONLY is refused", async t => {
+        const kit = await startImapKit(t, {
+            server: { plugins: ['ENABLE', 'UIDONLY'], storage: storage(), script: [{ on: 'command', command: 'ENABLE', send: '$TAG NO Not today\r\n' }] }
+        });
+        const client = await kit.connect({ uidOnly: 'auto' });
+        assert.equal(client.uidOnly, false);
+        await client.mailboxOpen('INBOX');
+        assert.equal((await client.fetchAll('1:3', { uid: true })).length, 3);
+        await client.logout();
+    });
+
     it('sends whole commands on a UIDONLY session without a message limit', async t => {
         const kit = await startImapKit(t, { server: { plugins: ['ENABLE', 'UIDONLY', 'UIDPLUS', 'MOVE'], storage: storage() } });
         const client = await kit.connect({ uidOnly: true });

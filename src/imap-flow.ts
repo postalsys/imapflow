@@ -2296,17 +2296,18 @@ export class ImapFlow extends EventEmitter {
     }
 
     // UIDONLY (RFC 9586) is asked for by the caller, who then addresses every message by UID, so
-    // a session that could not be switched is an error rather than a silent fallback: the same
-    // calls would mean other messages on it.
+    // with `uidOnly: true` a session that could not be switched is an error rather than a silent
+    // fallback: the same calls would mean other messages on it. With 'auto' the caller takes
+    // either kind of session and reads `uidOnly` to learn which one it got.
     /** @internal */
     async enableUidOnly(): Promise<void> {
         if (this.capabilities.has('UIDONLY')) {
             await this.run('ENABLE', ['UIDONLY']);
         }
-        if (!this.enabled.has('UIDONLY')) {
+        this.uidOnly = this.enabled.has('UIDONLY');
+        if (!this.uidOnly && this.options.uidOnly !== 'auto') {
             throw createImapError('The server does not support UIDONLY mode', 'UidOnlyNotSupported');
         }
-        this.uidOnly = true;
     }
 
     /**

@@ -148,9 +148,11 @@ export interface ImapFlowOptions {
      * and `{ all: true }` mean the same in both numberings and are accepted), `seq` of a fetched
      * message holds its UID, and `expunge` events carry `uid` instead of `seq`. On a server with a
      * message limit (RFC 9738 MESSAGELIMIT, `client.messageLimit`) fetches, searches and changes
-     * that cover more messages are sent as several commands. Defaults to false
+     * that cover more messages are sent as several commands. With `'auto'` the mode is used where
+     * the server offers it and the session stays a regular one where it does not, `client.uidOnly`
+     * tells which it is: for callers that address every message by UID anyway. Defaults to false
      */
-    uidOnly?: boolean | undefined;
+    uidOnly?: boolean | 'auto' | undefined;
     /** If true, do not enable IMAP4rev2 mode even if the server advertises it, and do not treat the advertisement as support for anything IMAP4rev2 implies, such as the extended LIST syntax. Servers known to misbehave in IMAP4rev2 mode (Strato RZimapd, detected from its ID response) are kept out of it without this option */
     disableIMAP4rev2?: boolean | undefined;
     /**

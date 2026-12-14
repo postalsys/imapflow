@@ -158,6 +158,8 @@ try {
 }
 ```
 
+With `uidOnly: 'auto'` the mode is used where the server offers it, and the session stays a regular one where it does not, so one setting fits every account. `client.uidOnly` tells which kind of session it is. Use it when your code addresses every message by UID anyway.
+
 On such a session (`client.uidOnly` is `true`):
 
 - Every method that takes a message range needs `{ uid: true }`, and throws an error with the code `UidRequired` without it. `'*'`, `'1:*'` and `{ all: true }` mean the same messages in both numberings and are accepted as they are. `search()` needs `{ uid: true }` as well and has no `seq` key.
