@@ -161,17 +161,20 @@ export default async function append(
         if (seq === false) {
             return;
         }
-        map.seq = seq;
+        // the count is the sequence number of the new message, which a UIDONLY session has none of
+        if (!connection.uidOnly) {
+            map.seq = seq;
+        }
 
         // Update the connection's mailbox state and emit 'exists' event if the
         // count changed (notifies listeners about the new message).
         if (targetMailbox) {
             let prevCount = targetMailbox.exists;
-            if (map.seq !== prevCount) {
-                targetMailbox.exists = map.seq;
+            if (seq !== prevCount) {
+                targetMailbox.exists = seq;
                 emitSafe(connection, 'exists', {
                     path: targetMailbox.path,
-                    count: map.seq,
+                    count: seq,
                     prevCount
                 });
             }
@@ -213,7 +216,7 @@ export default async function append(
 
         // If we didn't get an EXISTS during APPEND (some servers don't send it
         // until the next command), issue a NOOP to flush pending notifications.
-        if (targetMailbox && !map.seq) {
+        if (targetMailbox && !map.seq && !connection.uidOnly) {
             try {
                 response = await connection.exec('NOOP', false, {
                     untagged: { EXISTS: handleExistsUpdate },
@@ -243,6 +246,25 @@ export default async function append(
         return map;
     } catch (err) {
         await reportCommandError(connection, err as ImapFlowError);
+        markRejectedKeywords(err as ImapFlowError, flags);
         throw err;
+    }
+}
+
+/**
+ * Gives the answer "BAD [CLIENTBUG]" to an APPEND that set keywords its own error code. It is how
+ * a server with a fixed set of keywords (Yahoo) refuses the whole command for one it does not
+ * accept. The server does not name the cause and nothing but the selected mailbox tells a client
+ * which keywords are accepted, so the caller gets the keywords it sent to decide what to retry
+ * without.
+ *
+ * @param err - The error the APPEND failed with
+ * @param flags - The flags that were sent
+ */
+function markRejectedKeywords(err: ImapFlowError, flags: string[]): void {
+    const keywords = flags.filter(flag => flag.charAt(0) !== '\\');
+    if (err.responseStatus === 'BAD' && err.serverResponseCode === 'CLIENTBUG' && !err.code && keywords.length) {
+        err.code = 'AppendFlagsRejected';
+        err.details = Object.assign({}, err.details, { keywords });
     }
 }

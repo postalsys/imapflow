@@ -11,6 +11,8 @@ const createFetchContext = (runOverride: any) => ({
     socket: { destroyed: false },
     resolveRange: async (range: any) => range,
     createConnectionError: ImapFlow.prototype.createConnectionError,
+    pagingLimit: ImapFlow.prototype.pagingLimit,
+    fetchResolved: ImapFlow.prototype.fetchResolved,
     run: runOverride
 });
 

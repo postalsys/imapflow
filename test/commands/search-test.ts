@@ -3,6 +3,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import searchCommand from '../../src/commands/search.js';
+import { parser } from '../../src/handler/imap-handler.js';
 import { createMockConnection } from '../fixtures/mock-connection.js';
 
 describe('commands/search', () => {
@@ -313,6 +314,58 @@ describe('commands/search', () => {
             await assert.rejects(searchCommand(connection, { all: true }, { returnOptions: returnOptions as any }), failure);
         });
     }
+    it('Commands: search asks a PARTIAL page from a server without ESEARCH and reads the plain SEARCH answer', async () => {
+        const calls: any[] = [];
+        const connection = createMockConnection({
+            state: 3,
+            capabilities: new Map([['PARTIAL', true]]),
+            exec: async (cmd: any, attrs: any, opts: any) => {
+                calls.push({ cmd, attrs });
+                await opts.untagged.SEARCH({ numbers: [882, 878, 40883] });
+                return { next: () => {}, response: { tag: 'A1' } };
+            }
+        });
+
+        const result = await searchCommand(connection, { seen: true }, { uid: true, returnOptions: [{ partial: '1:3' }] });
+        assert.deepEqual(result, { partial: { range: '1:3', messages: '878,882,40883' } });
+        assert.equal(calls[0].cmd, 'UID SEARCH');
+        assert.deepEqual(calls[0].attrs.slice(0, 2), [
+            { type: 'ATOM', value: 'RETURN' },
+            [
+                { type: 'ATOM', value: 'PARTIAL' },
+                { type: 'ATOM', value: '1:3' }
+            ]
+        ]);
+    });
+    it('Commands: search reads an ESEARCH PARTIAL answer from a server that does not advertise ESEARCH', async () => {
+        const connection = createMockConnection({
+            state: 3,
+            capabilities: new Map([['PARTIAL', true]]),
+            exec: async (cmd: any, attrs: any, opts: any) => {
+                await opts.untagged.ESEARCH(await parser('* ESEARCH (TAG "A1") UID PARTIAL (1:3 878,882:883)'));
+                return { next: () => {}, response: { tag: 'A1' } };
+            }
+        });
+
+        const result = await searchCommand(connection, {}, { uid: true, returnOptions: [{ partial: '1:3' }] });
+        assert.deepEqual(result, { partial: { range: '1:3', messages: '878,882:883' } });
+    });
+    it('Commands: search keeps the full result for other RETURN options without ESEARCH', async () => {
+        const calls: any[] = [];
+        const connection = createMockConnection({
+            state: 3,
+            capabilities: new Map([['PARTIAL', true]]),
+            exec: async (cmd: any, attrs: any, opts: any) => {
+                calls.push(attrs);
+                await opts.untagged.SEARCH({ numbers: [1, 2, 3] });
+                return { next: () => {}, response: { tag: 'A1' } };
+            }
+        });
+
+        // COUNT can be derived from the list, so nothing but the plain SEARCH is sent
+        assert.deepEqual(await searchCommand(connection, {}, { uid: true, returnOptions: ['COUNT', { partial: '1:3' }] }), [1, 2, 3]);
+        assert.ok(!JSON.stringify(calls[0]).includes('RETURN'));
+    });
     it('Commands: search rejects when the server throttled it', async () => {
         // Microsoft 365 answers a throttled command with BAD, which asks to try again later
         const failure: any = new Error('Request is throttled');

@@ -12,14 +12,31 @@ const createFetchContext = (runOverride: any) => ({
     socket: { destroyed: false },
     resolveRange: async (range: any) => range,
     createConnectionError: ImapFlow.prototype.createConnectionError,
+    pagingLimit: ImapFlow.prototype.pagingLimit,
+    fetchResolved: ImapFlow.prototype.fetchResolved,
     run: runOverride
 });
+
+// The internal helpers a change (STORE, COPY, ...) goes through on its way to run()
+const chunking = {
+    pagingLimit: ImapFlow.prototype.pagingLimit,
+    storeChunked: ImapFlow.prototype.storeChunked
+};
 
 function callFetch(ctx: any, range: any, query: any, options: any) {
     return ImapFlow.prototype.fetch.call(ctx, range, query, options);
 }
 
 describe('imapflow', () => {
+    it('ID names the platform unless the caller sets or clears it', () => {
+        const base = { host: 'localhost', port: 143, logger: false as const, auth: { user: 'a', pass: 'b' } };
+        assert.equal(new ImapFlow(base).clientInfo.os, process.platform);
+        const custom = new ImapFlow({ ...base, clientInfo: { os: 'TestOS', 'os-version': '1.2' } });
+        assert.equal(custom.clientInfo.os, 'TestOS');
+        assert.equal(custom.clientInfo['os-version'], '1.2');
+        assert.equal(new ImapFlow({ ...base, clientInfo: { os: false } }).clientInfo.os, false);
+    });
+
     it('Create imapflow instance', () => {
         let imapFlow = new ImapFlow();
         assert.ok(imapFlow);
@@ -65,6 +82,7 @@ describe('imapflow', () => {
         let storeCalls: any = [];
         const ctx = {
             resolveRange: async (range: any) => range,
+            ...chunking,
             run: async (command: any, range: any, flags: any, opts: any) => {
                 storeCalls.push({ command, range, flags, operation: opts.operation });
                 return true;
@@ -91,6 +109,7 @@ describe('imapflow', () => {
         let runCalled = false;
         const ctx = {
             resolveRange: async (range: any) => range,
+            ...chunking,
             run: async () => {
                 runCalled = true;
             }
@@ -119,6 +138,7 @@ describe('imapflow', () => {
         let storeCalls: any = [];
         const ctx = {
             resolveRange: async (range: any) => range,
+            ...chunking,
             run: async (command: any, range: any, flags: any, opts: any) => {
                 storeCalls.push({ command, range, flags, operation: opts.operation });
                 return true;

@@ -595,5 +595,130 @@ export const transcripts: QuirkTranscript[] = [
             }
             assert.deepEqual(uids, [2]);
         }
+    },
+    {
+        name: 'Yahoo in UIDONLY mode: UIDFETCH rows, pages under the message limit, VANISHED',
+        origin: 'imap.mail.yahoo.com, December 2026 (MESSAGELIMIT is 1000 there), fetchPages() and uidPages() in src/imap-flow.ts',
+        options: { uidOnly: true },
+        transcript: `
+            S: * OK Welcome! IMAP Server up and ready to accept your request
+            C: CAPABILITY
+            S: * CAPABILITY IMAP4rev1 ID MOVE NAMESPACE XYMHIGHESTMODSEQ UIDPLUS LITERAL+ CHILDREN UNSELECT X-MSG-EXT OBJECTID IDLE ENABLE UIDONLY X-UIDONLY LIST-EXTENDED LIST-STATUS SPECIAL-USE PARTIAL APPENDLIMIT=41697280
+            S: TAG OK CAPABILITY completed
+            C: ID (
+            S: * ID ("version" "1.1.27214" "name" "Y!IMAP" "vendor" "Yahoo! Inc." "support-url" "http://help.yahoo.com/")
+            S: TAG OK ID completed
+            C: LOGIN
+            # the limit is only advertised once logged in
+            S: TAG OK [CAPABILITY IMAP4rev1 ID MOVE NAMESPACE XYMHIGHESTMODSEQ UIDPLUS LITERAL+ CHILDREN UNSELECT X-MSG-EXT OBJECTID IDLE ENABLE UIDONLY X-UIDONLY LIST-EXTENDED LIST-STATUS SPECIAL-USE MESSAGELIMIT=3 PARTIAL APPENDLIMIT=41697280] LOGIN completed
+            C: NAMESPACE
+            S: * NAMESPACE (("" "/")) NIL NIL
+            S: TAG OK NAMESPACE completed
+            C: ENABLE UIDONLY
+            S: * ENABLED UIDONLY
+            S: TAG OK ENABLE completed
+            C: LIST "" "Sent" RETURN (
+            S: * LIST (\\Sent \\HasNoChildren \\Subscribed) "/" "Sent"
+            S: TAG OK LIST completed
+            C: SELECT Sent
+            S: * 5 EXISTS
+            S: * 0 RECENT
+            S: * OK [UIDVALIDITY 1343662074] UIDs valid
+            S: * OK [UIDNEXT 113589] Predicted next UID
+            S: * FLAGS (\\Answered \\Deleted \\Draft \\Flagged \\Seen $Forwarded $Junk $NotJunk)
+            S: * OK [PERMANENTFLAGS (\\Answered \\Deleted \\Draft \\Flagged \\Seen $Forwarded $Junk $NotJunk)] Permanent flags
+            S: * OK [HIGHESTMODSEQ 4054]
+            S: * OK [MAILBOXID (2)] Ok
+            S: TAG OK [READ-WRITE] SELECT completed; now in selected state
+            # a page holds the lowest UIDs of the range, the response is numbered with the UID
+            C: UID FETCH 1:* (FLAGS EMAILID UID) (PARTIAL 1:3)
+            S: * 878 UIDFETCH (FLAGS (\\Answered \\Seen $NotJunk) UID 878 EMAILID (AGTsw0MABeUUV4Xl_AHJCCgzr6I))
+            S: * 882 UIDFETCH (FLAGS (\\Seen $NotJunk) UID 882 EMAILID (AGTsw0MABS94V4XmhwFIIOQSxDE))
+            S: * 40883 UIDFETCH (FLAGS (\\Seen) UID 40883 EMAILID (AGTsw0MABS94V4XmhwFIIOQSxDF))
+            S: TAG OK UID FETCH completed
+            C: UID FETCH 40884:* (FLAGS EMAILID UID) (PARTIAL 1:3)
+            S: * 40884 UIDFETCH (FLAGS () UID 40884 EMAILID (AGTsw0MABS94V4XmhwFIIOQSxDG))
+            S: * 110885 UIDFETCH (FLAGS (\\Seen) UID 110885 EMAILID (AGTsw0MABS94V4XmhwFIIOQSxDH))
+            S: TAG OK UID FETCH completed
+            # the page is cut from the range before other search keys apply, and a paged search with
+            # ALL or a second UID key matches nothing, so the page is listed first and searched after
+            C: UID SEARCH RETURN (PARTIAL 1:3) UID 1:*
+            S: * SEARCH 878 882 40883
+            S: TAG OK UID SEARCH completed
+            C: UID SEARCH UNSEEN UID 878:40883
+            S: * SEARCH
+            S: TAG OK UID SEARCH completed
+            C: UID SEARCH RETURN (PARTIAL 1:3) UID 40884:*
+            S: * SEARCH 40884 110885
+            S: TAG OK UID SEARCH completed
+            C: UID SEARCH UNSEEN UID 40884:110885
+            S: * SEARCH 40884
+            S: TAG OK UID SEARCH completed
+            # \\Deleted expunges at once, reported as VANISHED
+            C: UID STORE 40884 +FLAGS (\\Deleted)
+            S: * 40884 UIDFETCH (FLAGS (\\Deleted) UID 40884)
+            S: * VANISHED 40884
+            S: * 4 EXISTS
+            S: TAG OK UID STORE completed
+            C: UID EXPUNGE 40884
+            S: TAG OK UID EXPUNGE completed
+        `,
+        async run(client) {
+            assert.equal(client.uidOnly, true);
+            assert.equal(client.messageLimit, 3);
+            await client.mailboxOpen('Sent');
+            const list = await client.fetchAll('1:*', { flags: true }, { uid: true });
+            assert.deepEqual(
+                list.map(message => [message.seq, message.uid]),
+                [878, 882, 40883, 40884, 110885].map(uid => [uid, uid])
+            );
+            assert.deepEqual(await client.search({ seen: false }, { uid: true }), [40884]);
+            const expunged: unknown[] = [];
+            client.on('expunge', event => expunged.push(event));
+            assert.equal(await client.messageDelete('40884', { uid: true }), true);
+            assert.deepEqual(expunged, [{ path: 'Sent', uid: 40884, vanished: true, earlier: false }]);
+            assert.equal(client.mailbox && client.mailbox.exists, 4);
+        }
+    },
+    {
+        name: 'Yahoo answers a PARTIAL search page with a plain SEARCH line, it has no ESEARCH',
+        origin: 'imap.mail.yahoo.com, December 2026, src/commands/search.ts',
+        transcript: `
+            S: * OK [CAPABILITY IMAP4rev1 ID MOVE NAMESPACE UIDPLUS LITERAL+ UNSELECT OBJECTID ENABLE UIDONLY PARTIAL] Welcome! IMAP Server up and ready to accept your request
+            C: ID (
+            S: * ID ("version" "1.1.27214" "name" "Y!IMAP" "vendor" "Yahoo! Inc.")
+            S: TAG OK ID completed
+            C: LOGIN
+            S: TAG OK [CAPABILITY IMAP4rev1 ID MOVE NAMESPACE UIDPLUS LITERAL+ UNSELECT OBJECTID ENABLE UIDONLY MESSAGELIMIT=1000 PARTIAL] LOGIN completed
+            C: NAMESPACE
+            S: * NAMESPACE (("" "/")) NIL NIL
+            S: TAG OK NAMESPACE completed
+            C: LIST "" "Sent"
+            S: * LIST (\\Sent \\HasNoChildren) "/" "Sent"
+            S: TAG OK LIST completed
+            C: LSUB "" "Sent"
+            S: * LSUB () "/" "Sent"
+            S: TAG OK LSUB completed
+            C: SELECT Sent
+            S: * 1366 EXISTS
+            S: * 0 RECENT
+            S: * OK [UIDVALIDITY 1343662074] UIDs valid
+            S: * OK [UIDNEXT 113591] Predicted next UID
+            S: * FLAGS (\\Answered \\Deleted \\Draft \\Flagged \\Seen $Forwarded $Junk $NotJunk)
+            S: * OK [PERMANENTFLAGS (\\Answered \\Deleted \\Draft \\Flagged \\Seen $Forwarded $Junk $NotJunk)] Permanent flags
+            S: TAG OK [READ-WRITE] SELECT completed; now in selected state
+            C: UID SEARCH RETURN (PARTIAL -1:-3) ALL
+            S: * SEARCH 113586 113588 113590
+            S: TAG OK UID SEARCH completed
+        `,
+        async run(client) {
+            // the limit is advertised, and without the uidOnly option nothing is split
+            assert.equal(client.uidOnly, false);
+            assert.equal(client.messageLimit, 1000);
+            await client.mailboxOpen('Sent');
+            assert.deepEqual(await client.search({ all: true }, { uid: true, returnOptions: [{ partial: '-1:-3' }] }), {
+                partial: { range: '-1:-3', messages: '113586,113588,113590' }
+            });
+        }
     }
 ];

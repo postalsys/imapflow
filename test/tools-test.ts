@@ -236,6 +236,17 @@ describe('tools', () => {
         let result = tools.updateCapabilities(list);
         assert.equal(result.get('APPENDLIMIT'), 52428800);
     });
+    it('Tools: updateCapabilities reads the MESSAGELIMIT value', () => {
+        let result = tools.updateCapabilities([{ value: 'MESSAGELIMIT=1000' }] as any);
+        assert.equal(result.get('MESSAGELIMIT'), 1000);
+        assert.ok(!result.has('MESSAGELIMIT=1000'));
+        // not a limit: kept as the token the server sent
+        for (const token of ['MESSAGELIMIT=0', 'MESSAGELIMIT=X', 'MESSAGELIMIT=99999999999999999999']) {
+            result = tools.updateCapabilities([{ value: token }] as any);
+            assert.ok(!result.has('MESSAGELIMIT'), token);
+            assert.equal(result.get(token), true);
+        }
+    });
     it('Tools: updateCapabilities caps an APPENDLIMIT past the safe integer range', () => {
         // Mox advertises 2^63-1 for "no limit", which used to parse as 0 and block every append
         let result = tools.updateCapabilities([{ value: 'APPENDLIMIT=9223372036854775807' }] as any);
@@ -1240,6 +1251,24 @@ describe('tools', () => {
         const bySha256: any = await tools.formatMessageResponse(untagged, mailbox, 'sha256');
         assert.equal(bySha256.id, crypto.createHash('sha256').update('INBOX:7:42').digest('hex'));
         assert.equal(bySha256.id.length, 64);
+    });
+
+    it('Tools: formatMessageResponse reads the UID of a UIDFETCH response from its number', async () => {
+        const mailbox = { path: 'INBOX', uidValidity: BigInt(7) } as any;
+
+        // RFC 9586: the UID item is only repeated when the client asked for it
+        const bare: any = await tools.formatMessageResponse(await parser('* 25996 UIDFETCH (FLAGS (\\Seen))'), mailbox);
+        assert.equal(bare.uid, 25996);
+        assert.equal(bare.seq, 25996);
+        assert.deepEqual([...bare.flags], ['\\Seen']);
+
+        const named: any = await tools.formatMessageResponse(await parser('* 25900 UIDFETCH (FLAGS () UID 25900)'), mailbox);
+        assert.equal(named.uid, 25900);
+
+        // a FETCH response is numbered with the sequence number as ever
+        const fetch: any = await tools.formatMessageResponse(await parser('* 3 FETCH (FLAGS ())'), mailbox);
+        assert.equal(fetch.seq, 3);
+        assert.equal(fetch.uid, undefined);
     });
 
     // formatMessageResponse: OBJECTID NIL handling (RFC 8474)

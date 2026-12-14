@@ -59,6 +59,8 @@ export const ImapFlowErrorCode = {
     InvalidSequenceSet: 'InvalidSequenceSet',
     InvalidSearchQuery: 'InvalidSearchQuery',
     InvalidMessageContent: 'InvalidMessageContent',
+    // the server answered BAD to an APPEND that set keywords
+    AppendFlagsRejected: 'AppendFlagsRejected',
 
     // download()
     DownloadOverflow: 'DownloadOverflow',
@@ -76,7 +78,17 @@ export const ImapFlowErrorCode = {
     // API misuse
     InstanceReused: 'InstanceReused',
     // a message command (FETCH) was called while no mailbox was selected
-    NoMailboxSelected: 'NoMailboxSelected'
+    NoMailboxSelected: 'NoMailboxSelected',
+
+    // UIDONLY mode (RFC 9586) and message limits (RFC 9738)
+    // the `uidOnly` option was set for a server that does not offer UIDONLY
+    UidOnlyNotSupported: 'UidOnlyNotSupported',
+    // a message sequence number was used on a UIDONLY session
+    UidRequired: 'UidRequired',
+    // the server refused a command for addressing more messages than its limit
+    MessageLimitExceeded: 'MessageLimitExceeded',
+    // a command that was split to stay under the message limit failed after some parts completed
+    PartialOperation: 'PartialOperation'
 } as const;
 
 /** One of the {@link ImapFlowErrorCode} values */

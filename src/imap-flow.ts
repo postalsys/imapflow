@@ -18,6 +18,8 @@ import { planSessionExpiry } from './session-expiry.js';
 import { downloadMessage, downloadMessageParts } from './download.js';
 import { AuthenticationFailure, createImapError, type ConnectionErrorSite, type ImapFlowError, type ImapFlowErrorCode } from './errors.js';
 import imapCommands, { type CommandHandler } from './imap-commands.js';
+import { fetchPaged, runChunked, searchPaged, uidChunks, type FetchPageOptions } from './uid-paging.js';
+import type { FetchCommandResult } from './commands/fetch.js';
 
 import {
     comparePaths,
@@ -43,6 +45,8 @@ import {
     guardedPromise,
     guardedReject,
     isIpLiteral,
+    getStatusCode,
+    getMessageLimit,
     MAX_UINT32_DIGITS
 } from './tools.js';
 
@@ -77,6 +81,7 @@ import type {
     MailboxObject,
     MailboxOpenOptions,
     MailboxRenameResponse,
+    MessageLimitEvent,
     MessageRange,
     MessageRangeOptions,
     NamespaceObject,
@@ -612,6 +617,12 @@ export class ImapFlow extends EventEmitter {
     enabled: Set<string>;
 
     /**
+     * Is the session in UIDONLY mode (RFC 9586, the `uidOnly` option): messages are addressed by
+     * UID only, the server keeps no message sequence numbers
+     */
+    uidOnly: boolean;
+
+    /**
      * Is the connection currently usable or not
      */
     usable: boolean;
@@ -882,6 +893,9 @@ export class ImapFlow extends EventEmitter {
 
         this.id = this.options.id || this.getRandomId();
 
+        // The platform name where the runtime tells it (Yahoo asks clients to send `os` and
+        // `os-version`). The version has no runtime neutral source, callers set it in `clientInfo`
+        let platform: unknown = globalThis.process && globalThis.process.platform;
         this.clientInfo = Object.assign(
             {
                 name: packageInfo.name,
@@ -889,6 +903,7 @@ export class ImapFlow extends EventEmitter {
                 vendor: 'Postal Systems',
                 'support-url': 'https://github.com/postalsys/imapflow/issues'
             },
+            typeof platform === 'string' && platform ? { os: platform } : {},
             this.options.clientInfo || {}
         );
 
@@ -973,6 +988,7 @@ export class ImapFlow extends EventEmitter {
         this._starttlsHadTrailingData = false;
 
         this.enabled = new Set();
+        this.uidOnly = false;
 
         this.usable = false;
 
@@ -1347,7 +1363,9 @@ export class ImapFlow extends EventEmitter {
                     ? ((attributes[0] as ImapAttributeNode).value as string).toUpperCase()
                     : false;
             if (type) {
-                command = type;
+                // RFC 9586: on a UIDONLY session message data arrives as "* <uid> UIDFETCH (...)",
+                // the same data as a FETCH response, so it takes the same handlers
+                command = type === 'UIDFETCH' ? 'FETCH' : type;
             }
         }
 
@@ -1873,6 +1891,7 @@ export class ImapFlow extends EventEmitter {
     async settleRequest(request: PendingRequest, parsed: ImapResponse, hasTrailingData: boolean): Promise<void> {
         switch ((parsed.command || '').toUpperCase()) {
             case 'OK':
+                this.noteMessageLimit(request, parsed);
                 // hasTrailingData is forwarded so STARTTLS can detect a plaintext
                 // injection (data buffered after the tagged OK, before the handshake).
                 await this.resolveParked(request, parsed, hasTrailingData);
@@ -1963,6 +1982,13 @@ export class ImapFlow extends EventEmitter {
                             request.reject(this.createNoConnectionError(this.byeReason, { rejectedFrom: 'throttleAbort', command: request.command }));
                             break;
                         }
+                    }
+                }
+
+                if (!err.code) {
+                    let limitCode = this.limitErrorCode(getStatusCode(parsed));
+                    if (limitCode) {
+                        err.code = limitCode;
                     }
                 }
 
@@ -2230,7 +2256,110 @@ export class ImapFlow extends EventEmitter {
             await this.autoEnable();
         }
 
+        if (this.options.uidOnly) {
+            await this.enableUidOnly();
+        }
+
         this.usable = true;
+    }
+
+    // UIDONLY (RFC 9586) is asked for by the caller, who then addresses every message by UID, so
+    // a session that could not be switched is an error rather than a silent fallback: the same
+    // calls would mean other messages on it.
+    /** @internal */
+    async enableUidOnly(): Promise<void> {
+        if (this.capabilities.has('UIDONLY')) {
+            await this.run('ENABLE', ['UIDONLY']);
+        }
+        if (!this.enabled.has('UIDONLY')) {
+            throw createImapError('The server does not support UIDONLY mode', 'UidOnlyNotSupported');
+        }
+        this.uidOnly = true;
+    }
+
+    /**
+     * The most messages the server handles in one command (RFC 9738 MESSAGELIMIT), `false` when
+     * it advertises no limit
+     */
+    get messageLimit(): number | false {
+        let limit = this.capabilities.get('MESSAGELIMIT');
+        return typeof limit === 'number' && limit > 0 ? limit : false;
+    }
+
+    // The limit that commands are split to on a UIDONLY session. Without UIDONLY the limit is
+    // only reported (noteMessageLimit()): a server may advertise it and not apply it (Yahoo).
+    /** @internal */
+    pagingLimit(): number | false {
+        return this.uidOnly ? this.messageLimit : false;
+    }
+
+    // A tagged OK with a MESSAGELIMIT response code (RFC 9738): the command was applied to the
+    // messages with the highest UIDs only. The method that sent it returns that part as if it
+    // were everything, so this entry and the event are the only record of the rest. Not on a
+    // UIDONLY session, where the client walks the mailbox itself and goes on from that code.
+    /** @internal */
+    noteMessageLimit(request: PendingRequest, parsed: ImapResponse): void {
+        let notice = this.uidOnly ? false : getMessageLimit(parsed);
+        if (!notice) {
+            return;
+        }
+        let event: MessageLimitEvent = Object.assign({ command: request.command }, notice, this.mailbox ? { path: this.mailbox.path } : {});
+        this.log.warn({ msg: 'The server applied the command to a part of the messages only', cid: this.id, ...event });
+        emitSafe(this, 'messageLimit', event);
+    }
+
+    // The code for a tagged NO or BAD that refused a command over the message limit or over a
+    // sequence number. LIMIT (RFC 5530) is any implementation limit, so it is only read as the
+    // message limit on a UIDONLY session, where Yahoo answers it for nothing else.
+    /** @internal */
+    limitErrorCode(responseCode: string | false): ImapFlowErrorCode | false {
+        if (responseCode === 'MESSAGELIMIT' || (responseCode === 'LIMIT' && this.uidOnly)) {
+            return 'MessageLimitExceeded';
+        }
+        return responseCode === 'UIDREQUIRED' ? 'UidRequired' : false;
+    }
+
+    // Message sequence numbers do not exist on a UIDONLY session (RFC 9586), the server answers
+    // them with BAD. Refused here instead, so a range is never read in the other numbering.
+    /** @internal */
+    requireUid(options: { uid?: boolean | undefined } | undefined, command: string): void {
+        if (this.uidOnly && !(options && options.uid)) {
+            throw createImapError(`${command} needs { uid: true }, a UIDONLY session has no message sequence numbers`, 'UidRequired', { command });
+        }
+    }
+
+    // STORE for a range, split into several commands under a message limit, see uidChunks()
+    /** @internal */
+    async storeChunked(
+        sets: AsyncIterable<string> | Iterable<string>,
+        flags: string[],
+        options: StoreOptions & { operation?: string | undefined }
+    ): Promise<boolean> {
+        return (await runChunked(sets, 'STORE', (set): Promise<boolean> => this.run('STORE', set, flags, options))) || false;
+    }
+
+    // COPY or MOVE for a range, split the same way. The UID maps of the commands are merged.
+    /** @internal */
+    async copyChunked(
+        command: 'COPY' | 'MOVE',
+        resolved: string,
+        destination: string | string[],
+        options: MessageRangeOptions
+    ): Promise<CopyResponseObject | false> {
+        let result = await runChunked(
+            uidChunks(this, resolved, options),
+            command,
+            (set): Promise<CopyResponseObject | false> => this.run(command, set, destination, options),
+            (first, next) => {
+                if (first && next && next.uidMap) {
+                    first.uidMap = first.uidMap || new Map();
+                    for (let [source, target] of next.uidMap) {
+                        first.uidMap.set(source, target);
+                    }
+                }
+            }
+        );
+        return result as CopyResponseObject | false;
     }
 
     // Enable extensions if possible. IMAP4rev2 must be enabled explicitly on
@@ -3055,6 +3184,22 @@ export class ImapFlow extends EventEmitter {
         return Object.assign({ host: this.host, port: this.port, tls: this.options.tls }, this.tlsServername());
     }
 
+    // The last message of the mailbox as a range. "*" is replaced with the message count: some
+    // servers reject a bare "*" in certain commands, and this also forces a sequence query. A
+    // UIDONLY session has no sequence numbers, there "*" stays, as the highest UID in use.
+    /** @internal */
+    resolveStar(options: { uid?: boolean | undefined }): string | false {
+        if (this.uidOnly) {
+            options.uid = true;
+            return '*';
+        }
+        if (!this.mailbox || !this.mailbox.exists) {
+            return false;
+        }
+        options.uid = false;
+        return this.mailbox.exists.toString();
+    }
+
     // Normalizes a message range from various input formats into an IMAP-compatible
     // sequence string (e.g., "1:5,7,10:*"). Handles: numbers, "*", {all:true},
     // {uid:value}, search query objects (resolved via SEARCH), and arrays of numbers.
@@ -3066,14 +3211,8 @@ export class ImapFlow extends EventEmitter {
             value = value.toString();
         }
 
-        // Replace "*" with the actual message count. Some servers reject bare "*"
-        // in certain commands, and this also forces a sequence query (not UID).
         if (value === '*') {
-            if (!this.mailbox || !this.mailbox.exists) {
-                return false;
-            }
-            value = this.mailbox.exists.toString();
-            options.uid = false; // sequence query
+            value = this.resolveStar(options);
         }
 
         if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -3086,7 +3225,7 @@ export class ImapFlow extends EventEmitter {
                 // Arbitrary search query object: run SEARCH to resolve it into
                 // a set of UIDs, then pack into a compact range string.
                 options.uid = true; // force UIDs instead of sequence numbers
-                value = await this.run('SEARCH', value, options);
+                value = await searchPaged(this, value, options);
                 if (value && value.length) {
                     value = packMessageRange(value);
                 }
@@ -3099,6 +3238,14 @@ export class ImapFlow extends EventEmitter {
 
         if (!value) {
             return false;
+        }
+
+        if (this.uidOnly && value !== '1:*') {
+            this.requireUid(options, 'A message range');
+        }
+        if (this.uidOnly) {
+            // also for "1:*": every message, whichever way they are numbered
+            options.uid = true;
         }
 
         // An empty mailbox has no message numbers: every sequence set, "1:*" included, would get a
@@ -4126,7 +4273,7 @@ export class ImapFlow extends EventEmitter {
             options
         );
 
-        return await this.run('STORE', resolved, flags, queryOpts);
+        return await this.storeChunked(uidChunks(this, resolved, queryOpts), flags, queryOpts);
     }
 
     /**
@@ -4157,7 +4304,7 @@ export class ImapFlow extends EventEmitter {
             options
         );
 
-        return await this.run('STORE', resolved, flags, queryOpts);
+        return await this.storeChunked(uidChunks(this, resolved, queryOpts), flags, queryOpts);
     }
 
     /**
@@ -4188,7 +4335,7 @@ export class ImapFlow extends EventEmitter {
             options
         );
 
-        return await this.run('STORE', resolved, flags, queryOpts);
+        return await this.storeChunked(uidChunks(this, resolved, queryOpts), flags, queryOpts);
     }
 
     /**
@@ -4219,6 +4366,11 @@ export class ImapFlow extends EventEmitter {
 
         let addResults;
         let removeResults;
+        // listed once for both commands, a range may take a walk of the mailbox to split
+        let sets: string[] = [];
+        for await (let set of uidChunks(this, resolved, options)) {
+            sets.push(set);
+        }
 
         if (flagChanges.add && flagChanges.add.length) {
             let queryOpts = Object.assign(
@@ -4233,7 +4385,7 @@ export class ImapFlow extends EventEmitter {
                 }
             );
 
-            addResults = await this.run('STORE', resolved, flagChanges.add, queryOpts);
+            addResults = await this.storeChunked(sets, flagChanges.add, queryOpts);
         }
 
         if (flagChanges.remove && flagChanges.remove.length) {
@@ -4245,7 +4397,7 @@ export class ImapFlow extends EventEmitter {
                 { useLabels: false } // override if set
             );
 
-            removeResults = await this.run('STORE', resolved, flagChanges.remove, queryOpts);
+            removeResults = await this.storeChunked(sets, flagChanges.remove, queryOpts);
         }
 
         return addResults || removeResults || false;
@@ -4270,7 +4422,8 @@ export class ImapFlow extends EventEmitter {
         if (!resolved) {
             return false;
         }
-        return await this.run('EXPUNGE', resolved, options);
+        let rangeOptions = options;
+        return (await runChunked(uidChunks(this, resolved, options), 'EXPUNGE', (set): Promise<boolean> => this.run('EXPUNGE', set, rangeOptions))) || false;
     }
 
     /**
@@ -4314,7 +4467,7 @@ export class ImapFlow extends EventEmitter {
         if (!resolved) {
             return false;
         }
-        return await this.run('COPY', resolved, destination, options);
+        return await this.copyChunked('COPY', resolved, destination, options);
     }
 
     /**
@@ -4337,7 +4490,7 @@ export class ImapFlow extends EventEmitter {
         if (!resolved) {
             return false;
         }
-        return await this.run('MOVE', resolved, destination, options);
+        return await this.copyChunked('MOVE', resolved, destination, options);
     }
 
     /**
@@ -4376,6 +4529,16 @@ export class ImapFlow extends EventEmitter {
         if (!this.mailbox) {
             // no mailbox selected, nothing to do
             return;
+        }
+
+        if (this.uidOnly) {
+            this.requireUid(options, 'SEARCH');
+            if (query && typeof query === 'object' && query.seq) {
+                throw createImapError('The seq search key is not available on a UIDONLY session', 'UidRequired', { command: 'SEARCH' });
+            }
+            if (!options || !options.returnOptions || !options.returnOptions.length) {
+                return await searchPaged(this, query, options || {});
+            }
         }
 
         const result: number[] | ESearchResult | false = (await this.run('SEARCH', query, options)) || false;
@@ -4451,6 +4614,19 @@ export class ImapFlow extends EventEmitter {
             return false;
         }
 
+        let limit = this.pagingLimit();
+        if (!limit || !options.uid) {
+            yield* this.fetchResolved(resolved, query, options);
+            return;
+        }
+
+        // UIDONLY session with a message limit: split into commands that stay under it
+        yield* fetchPaged(this, resolved, query, options, limit);
+    }
+
+    // One FETCH command as an async generator, `resolved` is the set as it goes on the wire
+    /** @internal */
+    async *fetchResolved(resolved: string, query: FetchQueryObject, options: FetchPageOptions): AsyncGenerator<FetchMessageObject, void, undefined> {
         // Push/pull coordination for the async generator pattern:
         // The FETCH command handler pushes results into rowQueue via onUntaggedFetch.
         // The generator consumer pulls via getNext(). The `push` callback bridges the
@@ -4493,6 +4669,7 @@ export class ImapFlow extends EventEmitter {
             uid: !!options.uid,
             binary: options.binary,
             changedSince: options.changedSince,
+            partial: options.partial,
             onUntaggedFetch: (untagged: FetchMessageObject, next: () => void) => {
                 if (aborted) {
                     next();
@@ -4509,7 +4686,10 @@ export class ImapFlow extends EventEmitter {
                 }
             }
         })
-            .then(() => {
+            .then((result: FetchCommandResult | undefined) => {
+                if (result && result.messageLimit && options.onMessageLimit) {
+                    options.onMessageLimit(result.messageLimit);
+                }
                 finished = true;
                 if (typeof push === 'function') {
                     push();
@@ -4606,12 +4786,14 @@ export class ImapFlow extends EventEmitter {
         }
 
         if (seq === '*') {
-            if (!this.mailbox.exists) {
+            options = Object.assign({}, options);
+            let last = this.resolveStar(options);
+            if (!last) {
                 return false;
             }
-            seq = this.mailbox.exists.toString();
-            options = Object.assign({}, options || {}, { uid: false }); // force into a sequence query
+            seq = last;
         }
+        this.requireUid(options, 'FETCH');
 
         let response = await this.run('FETCH', (seq || '').toString(), query, options);
 

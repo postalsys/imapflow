@@ -19,6 +19,7 @@ import type {
     MailboxObject,
     MessageAddressObject,
     MessageEnvelopeObject,
+    MessageLimitEvent,
     MessageStructureObject,
     ImapFlowEvents,
     StatusQuery
@@ -507,6 +508,15 @@ export function updateCapabilities(list: ImapAttributeList | null | undefined): 
                 return;
             }
 
+            if (capability.startsWith('MESSAGELIMIT=')) {
+                // RFC 9738: the most messages one command may address
+                let limit = parseUintValue(capability.slice(capability.indexOf('=') + 1), MAX_UINT32_DIGITS);
+                if (limit) {
+                    map.set('MESSAGELIMIT', limit);
+                    return;
+                }
+            }
+
             map.set(capability, true);
         });
     }
@@ -531,6 +541,32 @@ export function getStatusCode(response: ImapResponse | string | false | undefine
         typeof response.attributes[0].section[0].value === 'string'
         ? response.attributes[0].section[0].value.toUpperCase().trim()
         : false;
+}
+
+/**
+ * Where a command stopped that the server applied to a part of the messages only: the response
+ * code of RFC 9738, "MESSAGELIMIT <limit> [<lowest UID processed>]". The messages with the
+ * highest UIDs were processed.
+ */
+export type MessageLimitNotice = Pick<MessageLimitEvent, 'limit' | 'uid'>;
+
+/**
+ * Reads the MESSAGELIMIT response code of a tagged response.
+ *
+ * @param response - Tagged response of a command
+ * @returns The limit and the lowest processed UID, false without the code
+ */
+export function getMessageLimit(response: ImapResponse | undefined): MessageLimitNotice | false {
+    if (getStatusCode(response) !== 'MESSAGELIMIT') {
+        return false;
+    }
+    let section = ((response as ImapResponse).attributes as ImapAttributeList)[0]!.section as ImapAttributeList;
+    let limit = parseUintValue(section[1] && section[1].value, MAX_UINT32_DIGITS);
+    if (!limit) {
+        return false;
+    }
+    let uid = parseUintValue(section[2] && section[2].value, MAX_UINT32_DIGITS);
+    return uid ? { limit, uid } : { limit };
 }
 
 /**
@@ -876,6 +912,13 @@ export async function formatMessageResponse(
     // The sequence number indexes into mailbox state, so an unusable one is dropped rather
     // than coerced to NaN or Infinity
     map.seq = parseUintValue(untagged.command, MAX_UINT32_DIGITS) || undefined;
+
+    // RFC 9586: a UIDFETCH response is numbered with the UID of the message, and repeats it as
+    // a UID item only when the client asked for that item
+    let responseType = untagged.attributes && untagged.attributes[0] && untagged.attributes[0].value;
+    if (map.seq && typeof responseType === 'string' && responseType.toUpperCase() === 'UIDFETCH') {
+        map.uid = map.seq;
+    }
 
     let key: string | undefined;
     // the <origin> of a partial section ("BODY[2]<1024>"), kept for the value that follows

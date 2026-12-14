@@ -64,6 +64,23 @@ describe('runtime-compat', () => {
     });
 });
 
+describe('runtime-compat: client identification', () => {
+    it('Runtime: the ID command names the platform only where the runtime reports one', () => {
+        // Node.js and Bun report a platform name. A runtime without a `process` global, or with
+        // one that has no platform (a browser bundle with a partial shim), sends no `os` field.
+        const original = Object.getOwnPropertyDescriptor(process, 'platform')!;
+        try {
+            Object.defineProperty(process, 'platform', { value: undefined, configurable: true });
+            assert.ok(!('os' in makeClient().clientInfo));
+            Object.defineProperty(process, 'platform', { value: 'testos', configurable: true });
+            assert.equal(makeClient().clientInfo.os, 'testos');
+        } finally {
+            Object.defineProperty(process, 'platform', original);
+        }
+        assert.equal(makeClient().clientInfo.os, process.platform);
+    });
+});
+
 describe('runtime-compat: input stream', () => {
     it('Runtime: a chunk delivered while the input loop is winding down is still processed', async () => {
         // Cloudflare Workers hand over the next socket chunk in the microtasks between the

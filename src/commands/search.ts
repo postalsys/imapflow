@@ -1,11 +1,72 @@
-import { hasCapability, isValidSequenceValue, isServerRefusal, EXPANDED_RANGE_LIMIT, reportCommandError, getSelectedMailbox } from '../tools.js';
+import {
+    hasCapability,
+    isValidSequenceValue,
+    isServerRefusal,
+    EXPANDED_RANGE_LIMIT,
+    reportCommandError,
+    getSelectedMailbox,
+    packMessageRange,
+    getMessageLimit,
+    type MessageLimitNotice
+} from '../tools.js';
 import { searchCompiler } from '../search-compiler.js';
 import { parseEsearchResponse, checkEsearchAnswer } from './esearch-parser.js';
 import { createImapError } from '../errors.js';
 import type { ImapFlow } from '../imap-flow.js';
 import type { ImapFlowError } from '../errors.js';
 import type { ImapAttributeList, ImapAttributeNode, ImapCompileNode, ImapResponse } from '../handler/types.js';
-import type { ESearchResult, SearchObject, SearchOptions } from '../types.js';
+import type { ESearchResult, SearchObject, SearchOptions, SearchReturnOption } from '../types.js';
+
+/**
+ * Options for the SEARCH command
+ */
+export interface SearchCommandOptions extends SearchOptions {
+    /** Called when the server searched a part of the messages only (RFC 9738 MESSAGELIMIT) */
+    onMessageLimit?: ((notice: MessageLimitNotice) => void) | undefined;
+}
+
+/**
+ * Tells the caller that walks a mailbox where the server stopped, if it did.
+ *
+ * @param options - Search options
+ * @param response - Tagged response of the search
+ */
+function reportLimit(options: SearchCommandOptions, response: ImapResponse): void {
+    const notice = getMessageLimit(response);
+    if (notice && options.onMessageLimit) {
+        options.onMessageLimit(notice);
+    }
+}
+
+/**
+ * Builds the RETURN clause of an extended search.
+ *
+ * @param returnOptions - The RETURN options of the search
+ * @returns "RETURN (...)" as compile nodes, an empty list when no option is usable
+ */
+function buildReturnClause(returnOptions: SearchReturnOption[]): ImapCompileNode[] {
+    const items: ImapAttributeNode[] = [];
+    for (const opt of returnOptions) {
+        if (typeof opt === 'string') {
+            items.push({ type: 'ATOM', value: opt.toUpperCase() });
+        } else if (opt && typeof opt.partial === 'string') {
+            // RFC 9394: PARTIAL is an atom followed by the range atom, both inside RETURN (...)
+            items.push({ type: 'ATOM', value: 'PARTIAL' }, { type: 'ATOM', value: opt.partial });
+        }
+    }
+    return items.length ? [{ type: 'ATOM', value: 'RETURN' }, items] : [];
+}
+
+/**
+ * The page of a search that asks for nothing but one PARTIAL page.
+ *
+ * @param returnOptions - The RETURN options of the search
+ * @returns The PARTIAL range, false for any other set of options
+ */
+function onlyPartial(returnOptions: SearchReturnOption[] | undefined): string | false {
+    const option = returnOptions && returnOptions.length === 1 ? returnOptions[0] : undefined;
+    return option && typeof option === 'object' && typeof option.partial === 'string' ? option.partial : false;
+}
 
 /**
  * Strips the leading (TAG "X") correlator list and the optional UID atom from an
@@ -56,7 +117,7 @@ async function searchFailed(connection: ImapFlow, err: ImapFlowError): Promise<f
 export default async function search(
     connection: ImapFlow,
     query: SearchObject | boolean | null | undefined,
-    options?: SearchOptions | undefined
+    options?: SearchCommandOptions | undefined
 ): Promise<number[] | ESearchResult | false> {
     const mailbox = getSelectedMailbox(connection);
     if (!mailbox) {
@@ -83,28 +144,21 @@ export default async function search(
     }
 
     // ESEARCH is part of base IMAP4rev2
-    const useEsearch = options.returnOptions && options.returnOptions.length > 0 && hasCapability(connection, 'ESEARCH');
+    const hasEsearch = hasCapability(connection, 'ESEARCH');
+    const useEsearch = options.returnOptions && options.returnOptions.length > 0 && hasEsearch;
+
+    // PARTIAL without ESEARCH (Yahoo): the page is asked for with RETURN (PARTIAL ...) all the
+    // same and comes back as a plain SEARCH line, which the legacy path below reads
+    const plainPartial = !hasEsearch && connection.capabilities.has('PARTIAL') ? onlyPartial(options.returnOptions) : false;
+    const plainPartialClause = plainPartial ? buildReturnClause(options.returnOptions!) : [];
 
     if (useEsearch) {
-        // Build RETURN (...) item list
-        const returnItems: ImapAttributeNode[] = [];
-        for (const opt of options.returnOptions!) {
-            if (typeof opt === 'string') {
-                returnItems.push({ type: 'ATOM', value: opt.toUpperCase() });
-            } else if (opt && typeof opt.partial === 'string') {
-                // RFC 9394: PARTIAL is an atom followed by the range atom, both inside RETURN (...)
-                returnItems.push({ type: 'ATOM', value: 'PARTIAL' });
-                returnItems.push({ type: 'ATOM', value: opt.partial });
-            }
-        }
-
         // If all returnOptions entries were invalid (e.g. objects lacking a string
-        // `partial` field), returnItems would be empty. Emitting "RETURN ()" is
-        // technically valid per RFC 4731 but returns nothing useful. Fall through
-        // to the legacy SEARCH path instead so the caller gets a usable result.
-        if (returnItems.length > 0) {
-            const returnClause: ImapCompileNode[] = [{ type: 'ATOM', value: 'RETURN' }, returnItems];
-
+        // `partial` field), the clause is empty. Emitting "RETURN ()" is technically
+        // valid per RFC 4731 but returns nothing useful. Fall through to the legacy
+        // SEARCH path instead so the caller gets a usable result.
+        const returnClause = buildReturnClause(options.returnOptions!);
+        if (returnClause.length > 0) {
             let esearchResult: ESearchResult = {};
             let response;
             try {
@@ -116,6 +170,7 @@ export default async function search(
                         }
                     }
                 });
+                reportLimit(options, response.response);
                 response.next();
                 return esearchResult;
             } catch (err) {
@@ -138,7 +193,7 @@ export default async function search(
     let correlators: string[] = [];
     let response;
     try {
-        response = await connection.exec(options.uid ? 'UID SEARCH' : 'SEARCH', attributes, {
+        response = await connection.exec(options.uid ? 'UID SEARCH' : 'SEARCH', [...plainPartialClause, ...attributes], {
             onUnparsedResponse: options.strict ? () => problems.add('unparseable response') : undefined,
             untagged: {
                 SEARCH: async (untagged: ImapResponse) => {
@@ -210,6 +265,10 @@ export default async function search(
                         }
                     }
                     let parsed = parseEsearchResponse(stripEsearchPrefix(untagged.attributes));
+                    if (plainPartial && !parsed.all && parsed.partial) {
+                        // a server without the ESEARCH capability that answers the page the RFC 9394 way
+                        parsed.all = parsed.partial.messages;
+                    }
                     if (parsed.all) {
                         // Walk the compact sequence-set directly into the results - the ALL
                         // result may cover the entire mailbox, so expanding it into an
@@ -281,6 +340,7 @@ export default async function search(
                 }
             }
         });
+        reportLimit(options, response.response);
         response.next();
         // Sort numerically for consistent, predictable output order, then drop the duplicates
         // in place: servers may repeat numbers across multiple untagged responses
@@ -309,6 +369,9 @@ export default async function search(
                 details: { problems: [...problems] }
             });
         }
+    }
+    if (plainPartial) {
+        return { partial: { range: plainPartial, messages: packMessageRange(results) } };
     }
     return results;
 }

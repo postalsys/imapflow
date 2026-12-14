@@ -383,6 +383,57 @@ describe('commands/append', () => {
             assert.equal(err.message, 'Append failed');
         }
     });
+    it('Commands: append names the keywords of an APPEND the server answered with BAD', async () => {
+        const refuse =
+            (status: string, code = 'CLIENTBUG') =>
+            async () => {
+                const err: any = new Error('Command failed');
+                err.responseStatus = status;
+                err.response = {
+                    tag: 'A1',
+                    command: status,
+                    attributes: [
+                        { type: 'ATOM', value: '', section: [{ type: 'ATOM', value: code }] },
+                        { type: 'TEXT', value: 'APPEND Command arguments invalid' }
+                    ]
+                };
+                throw err;
+            };
+        const connection = createMockConnection({ state: 2, mailbox: { path: 'OtherFolder' }, exec: refuse('BAD') });
+
+        await assert.rejects(appendCommand(connection, 'INBOX', 'content', ['\\Seen', '$Custom']), (err: any) => {
+            assert.equal(err.code, 'AppendFlagsRejected');
+            assert.deepEqual(err.details.keywords, ['$Custom']);
+            return true;
+        });
+        // system flags alone do not explain a BAD
+        await assert.rejects(appendCommand(connection, 'INBOX', 'content', ['\\Seen']), (err: any) => err.code === undefined);
+        // a NO is the server's verdict on the message or the mailbox, not on the syntax
+        connection.exec = refuse('NO') as any;
+        await assert.rejects(appendCommand(connection, 'INBOX', 'content', ['$Custom']), (err: any) => err.code === undefined);
+        // and a BAD with another response code is not how a fixed keyword set is reported
+        connection.exec = refuse('BAD', 'TOOBIG') as any;
+        await assert.rejects(appendCommand(connection, 'INBOX', 'content', ['$Custom']), (err: any) => err.code === undefined);
+    });
+    it('Commands: append reports no sequence number on a UIDONLY session', async () => {
+        const execs: string[] = [];
+        const connection = createMockConnection({
+            state: 3,
+            uidOnly: true,
+            mailbox: { path: 'INBOX', exists: 4, permanentFlags: new Set(['\\*']) },
+            exec: async (cmd: any, attrs: any, opts: any) => {
+                execs.push(cmd);
+                await opts.untagged.EXISTS({ command: '5' });
+                return { next: () => {}, response: { attributes: [{ section: [{ value: 'APPENDUID' }, { value: '7' }, { value: '99' }] }] } };
+            }
+        });
+
+        const result: any = await appendCommand(connection, 'INBOX', 'content');
+        assert.equal(result.uid, 99);
+        assert.equal(result.seq, undefined);
+        assert.equal(connection.mailbox.exists, 5);
+        assert.deepEqual(execs, ['APPEND']);
+    });
     it('Commands: append filters invalid flags', async () => {
         let execAttrs: any = null;
         const connection = createMockConnection({

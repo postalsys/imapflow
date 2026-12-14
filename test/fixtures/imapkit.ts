@@ -32,6 +32,8 @@ export interface ImapKit {
     control: Server['control'];
     // Resolves with the first server event (`session`, `command`, ...) that `match` accepts
     serverEvent(event: string, match?: (data: any) => boolean, ms?: number): Promise<any>;
+    // Calls `listener` for every such server event until the test ends
+    onServer(event: string, listener: (data: any) => void): void;
     // A connected client, `setup` gets it before it connects (listeners for events of the session setup)
     connect(options?: Record<string, any>, setup?: (client: any) => void): Promise<any>;
     // Lines the client sent, or the server sent, for quick assertions
@@ -118,6 +120,9 @@ export const startImapKit = async (t: any, options: { server?: Record<string, an
         script: server.script,
         control: server.control,
         serverEvent,
+        onServer: (event, listener) => {
+            server.on(event, listener);
+        },
         connect,
         sent,
         received: needle => wire.some(entry => entry.src === 's' && matches(entry.msg, needle))

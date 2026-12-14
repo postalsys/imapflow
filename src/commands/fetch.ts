@@ -1,4 +1,12 @@
-import { formatMessageResponse, isRev2Active, getSelectedMailbox, MAX_COLLECTED_RESPONSES } from '../tools.js';
+import {
+    formatMessageResponse,
+    isRev2Active,
+    getSelectedMailbox,
+    reportCommandError,
+    getMessageLimit,
+    MAX_COLLECTED_RESPONSES,
+    type MessageLimitNotice
+} from '../tools.js';
 import { createImapError } from '../errors.js';
 import type { ImapFlow, ExecResponse } from '../imap-flow.js';
 import type { ImapAttributeList, ImapAttributeNode, ImapCompileNode, ImapResponse } from '../handler/types.js';
@@ -12,6 +20,8 @@ export interface FetchCommandOptions extends Omit<FetchOptions, 'changedSince'> 
     changedSince?: bigint | number | string | undefined;
     /** Callback for processing each fetched message individually. Call `next()` to release the next message */
     onUntaggedFetch?: ((message: FetchMessageObject, next: (err?: Error | null | undefined) => void) => void) | undefined;
+    /** Only this page of the messages a UID set matches (RFC 9394 PARTIAL), e.g. "1:1000" */
+    partial?: string | undefined;
 }
 
 /**
@@ -22,6 +32,8 @@ export interface FetchCommandResult {
     count: number;
     /** Formatted messages, empty when `onUntaggedFetch` consumed them */
     list: FetchMessageObject[];
+    /** Set when the server fetched a part of the messages only (RFC 9738 MESSAGELIMIT) */
+    messageLimit?: MessageLimitNotice | undefined;
 }
 
 /**
@@ -238,6 +250,7 @@ export default async function fetch(
 
             // CONDSTORE extension: only fetch messages with modseq higher than the given value.
             // QRESYNC adds VANISHED to also get expunged UIDs since last sync.
+            let modifiers: ImapCompileNode[] = [];
             if (options.changedSince && connection.enabled.has('CONDSTORE') && !mailbox.noModseq) {
                 let changedSinceArgs: ImapCompileNode[] = [
                     {
@@ -257,7 +270,16 @@ export default async function fetch(
                     });
                 }
 
-                attributes.push(changedSinceArgs);
+                modifiers.push(...changedSinceArgs);
+            }
+
+            // RFC 9394: only this page of the messages the UID set matches
+            if (options.partial && options.uid) {
+                modifiers.push({ type: 'ATOM', value: 'PARTIAL' }, { type: 'ATOM', value: options.partial });
+            }
+
+            if (modifiers.length) {
+                attributes.push(modifiers);
             }
 
             response = await connection.exec(options.uid ? 'UID FETCH' : 'FETCH', attributes, {
@@ -302,6 +324,10 @@ export default async function fetch(
                 }
             });
 
+            let messageLimit = getMessageLimit(response.response);
+            if (messageLimit) {
+                messages.messageLimit = messageLimit;
+            }
             response.next();
             if (consumerError) {
                 throw consumerError;
@@ -341,7 +367,8 @@ export default async function fetch(
                 continue;
             }
 
-            connection.log.warn({ err, cid: connection.id });
+            // also names the response code of a NO or BAD, as every other command does
+            await reportCommandError(connection, err);
             throw err;
         }
     }

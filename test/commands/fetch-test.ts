@@ -499,6 +499,35 @@ describe('commands/fetch', () => {
         const queryStr = JSON.stringify(queryAttrs);
         assert.ok(queryStr.includes('CHANGEDSINCE'));
     });
+    it('Commands: fetch with a PARTIAL page', async () => {
+        const calls: any[] = [];
+        const connection = createMockConnection({
+            state: 3,
+            enabled: new Set(['CONDSTORE']),
+            exec: async (cmd: any, attrs: any) => {
+                calls.push({ cmd, attrs });
+                return { next: () => {} };
+            }
+        });
+
+        await fetchCommand(connection, '1:*', { flags: true }, { uid: true, partial: '1:1000' });
+        assert.equal(calls[0].cmd, 'UID FETCH');
+        assert.deepEqual(calls[0].attrs.at(-1), [
+            { type: 'ATOM', value: 'PARTIAL' },
+            { type: 'ATOM', value: '1:1000' }
+        ]);
+
+        // one modifier list together with CHANGEDSINCE
+        await fetchCommand(connection, '1:*', { flags: true }, { uid: true, partial: '1:5', changedSince: '7' });
+        assert.deepEqual(
+            calls[1].attrs.at(-1).map((attr: any) => attr.value),
+            ['CHANGEDSINCE', '7', 'PARTIAL', '1:5']
+        );
+
+        // PARTIAL pages a UID set, it is not sent with message sequence numbers
+        await fetchCommand(connection, '1:*', { flags: true }, { partial: '1:5' });
+        assert.ok(!JSON.stringify(calls[2].attrs).includes('PARTIAL'));
+    });
     it('Commands: fetch with changedSince and QRESYNC', async () => {
         let queryAttrs = null;
         const connection = createMockConnection({

@@ -140,6 +140,17 @@ export interface ImapFlowOptions {
     disableBinary?: boolean | undefined;
     /** If true, do not enable supported extensions */
     disableAutoEnable?: boolean | undefined;
+    /**
+     * If true, switches the session to UIDONLY mode (RFC 9586): the server stops keeping message
+     * sequence numbers, so every message is addressed by its UID. `connect()` rejects with the code
+     * `UidOnlyNotSupported` when the server does not offer the mode. In this mode every method
+     * that takes a message range needs `{ uid: true }` (code `UidRequired` otherwise, `'*'`, `'1:*'`
+     * and `{ all: true }` mean the same in both numberings and are accepted), `seq` of a fetched
+     * message holds its UID, and `expunge` events carry `uid` instead of `seq`. On a server with a
+     * message limit (RFC 9738 MESSAGELIMIT, `client.messageLimit`) fetches, searches and changes
+     * that cover more messages are sent as several commands. Defaults to false
+     */
+    uidOnly?: boolean | undefined;
     /** If true, do not enable IMAP4rev2 mode even if the server advertises it, and do not treat the advertisement as support for anything IMAP4rev2 implies, such as the extended LIST syntax. Servers known to misbehave in IMAP4rev2 mode (Strato RZimapd, detected from its ID response) are kept out of it without this option */
     disableIMAP4rev2?: boolean | undefined;
     /**
@@ -267,8 +278,10 @@ export interface IdInfoObject {
     name?: string | false | undefined;
     /** Version number of the program */
     version?: string | false | undefined;
-    /** Name of the operating system */
+    /** Name of the operating system. Defaults to the platform name the runtime reports, when it reports one */
     os?: string | false | undefined;
+    /** Version of the operating system. Not sent by default */
+    'os-version'?: string | false | undefined;
     /** Vendor of the client/server */
     vendor?: string | false | undefined;
     /** URL to contact for support */
@@ -866,6 +879,24 @@ export interface SearchOptions {
     strict?: boolean | undefined;
 }
 
+/**
+ * A command addressed more messages than the server handles at a time (RFC 9738 MESSAGELIMIT):
+ * it was applied to the `limit` messages with the highest UIDs only, and the method that sent it
+ * returned that part as if it were everything. To get the rest, repeat it for the UIDs below
+ * `uid`. Not emitted on a UIDONLY session (the `uidOnly` option), where such commands are split
+ * before they are sent
+ */
+export interface MessageLimitEvent {
+    /** Path of the selected mailbox */
+    path?: string | undefined;
+    /** The command that was cut short, e.g. `UID FETCH` */
+    command: string;
+    /** The most messages the server handles in one command */
+    limit: number;
+    /** The lowest UID the command was applied to, when the server reported it */
+    uid?: number | undefined;
+}
+
 export interface ExpungeEvent {
     /** Mailbox path */
     path: string;
@@ -1041,6 +1072,8 @@ export interface ImapFlowEvents {
     response: [response: ResponseEvent];
     /** The server sent an ALERT: text meant for the user, such as a planned shutdown or an account problem */
     alert: [alert: AlertEvent];
+    /** The server answered a command for only a part of the messages it addressed, see {@link MessageLimitEvent} */
+    messageLimit: [data: MessageLimitEvent];
 }
 
 /** Where {@link ImapTransport} connects to, and the `tls` options of the client */
