@@ -187,9 +187,10 @@ describe('heap budgets', { skip: process.versions.bun ? '--max-old-space-size is
     // A UIDONLY session under a message limit walks the mailbox a page at a time (uid-paging.ts):
     // 300k messages are 300 commands for the search and 300 for the fetch. The search result is
     // the only thing that grows with the mailbox, the pages themselves must not pile up
-    it('a paged search and fetch of 300k messages on a UIDONLY session fit in a 32 MB heap', () => {
+    // (peaks near 45 MB on Node 27 on Linux x64, under 32 MB on Node 24 on macOS)
+    it('a paged search and fetch of 300k messages on a UIDONLY session fit in a 64 MB heap', () => {
         const result = runCapped(
-            32,
+            64,
             `
             const TOTAL = 300000;
             const LIMIT = 1000;
