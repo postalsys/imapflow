@@ -247,6 +247,20 @@ describe('tools', () => {
             assert.equal(result.get(token), true);
         }
     });
+    it('Tools: getMessageLimit reads the MESSAGELIMIT response code', async () => {
+        assert.deepEqual(tools.getMessageLimit(await parser('A1 OK [MESSAGELIMIT 1000 23221] FETCH completed with 1000 partial results')), {
+            limit: 1000,
+            uid: 23221
+        });
+        // the UID is left out when the server does not know it
+        assert.deepEqual(tools.getMessageLimit(await parser('A1 NO [MESSAGELIMIT 1000] FETCH exceeds the maximum 1000-message limit')), { limit: 1000 });
+        assert.deepEqual(tools.getMessageLimit(await parser('A1 OK [MESSAGELIMIT 1000 x] done')), { limit: 1000 });
+        assert.equal(tools.getMessageLimit(await parser('A1 OK [MESSAGELIMIT] done')), false);
+        assert.equal(tools.getMessageLimit(await parser('A1 OK [MESSAGELIMIT many 5] done')), false);
+        assert.equal(tools.getMessageLimit(await parser('A1 OK [READ-WRITE] done')), false);
+        assert.equal(tools.getMessageLimit(await parser('A1 OK done')), false);
+        assert.equal(tools.getMessageLimit(undefined), false);
+    });
     it('Tools: updateCapabilities caps an APPENDLIMIT past the safe integer range', () => {
         // Mox advertises 2^63-1 for "no limit", which used to parse as 0 and block every append
         let result = tools.updateCapabilities([{ value: 'APPENDLIMIT=9223372036854775807' }] as any);

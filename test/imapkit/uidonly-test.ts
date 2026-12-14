@@ -121,6 +121,8 @@ for (const flavor of Object.keys(FLAVORS)) {
             assert.deepEqual(await client.search({ seen: false, uid: '2:11' }, { uid: true }), [2, 3, 5, 6, 8, 9, 11]);
             assert.deepEqual(await client.search({ seen: false, uid: '12,1:3' }, { uid: true }), [2, 3, 12]);
             assert.deepEqual(await client.search({ subject: 'no such subject' }, { uid: true }), []);
+            // a range that starts past the last message lists nothing
+            assert.deepEqual(await client.search({ uid: '50:*' }, { uid: true }), []);
             await client.logout();
         });
 
@@ -229,6 +231,29 @@ for (const flavor of Object.keys(FLAVORS)) {
             await client.logout();
         });
 
+        it('fails a walk the server refuses to list', async t => {
+            const kit = await start(t, flavor, { script: [{ on: 'command', command: 'UID SEARCH', send: '$TAG NO [UNAVAILABLE] Try again later\r\n' }] });
+            const client = await kit.connect({ uidOnly: true });
+            await client.mailboxOpen('INBOX');
+            const refused = (err: any) => err.code === 'MessageLimitExceeded' && err.command === 'SEARCH';
+            await assert.rejects(client.search({}, { uid: true }), refused);
+            await assert.rejects(client.messageFlagsAdd('1:*', ['\\Flagged'], { uid: true }), refused);
+            // a search within the limit is one command, refused like any other search
+            assert.equal(await client.search({ seen: true, uid: '1:3' }, { uid: true }), false);
+            await client.logout();
+        });
+
+        it('reports a search the server refuses inside a page', async t => {
+            const kit = await start(t, flavor, {
+                script: [{ on: 'command', command: 'UID SEARCH', match: /SEEN/, send: '$TAG NO [UNAVAILABLE] Try again later\r\n' }]
+            });
+            const client = await kit.connect({ uidOnly: true });
+            await client.mailboxOpen('INBOX');
+            assert.equal(await client.search({ seen: true }, { uid: true }), false);
+            assert.deepEqual(await client.search({}, { uid: true }), ALL_UIDS);
+            await client.logout();
+        });
+
         it('appends without a sequence number', async t => {
             const kit = await start(t, flavor);
             const client = await kit.connect({ uidOnly: true });
@@ -265,6 +290,40 @@ describe('imapkit UIDONLY: servers without it', () => {
         assert.ok(!kit.sent('PARTIAL'));
         assert.equal(await client.messageFlagsAdd('1:*', ['\\Flagged'], { uid: true }), true);
         assert.deepEqual(await client.search({ flagged: true }, { uid: true }), ALL_UIDS);
+        await client.logout();
+    });
+});
+
+describe('imapkit UIDONLY: answers a walk has to cope with', () => {
+    const rfc = (t: any, script: any[]) => start(t, 'RFC 9586', { script });
+
+    it('gives a command the server refuses over its limit the code MessageLimitExceeded', async t => {
+        const kit = await rfc(t, [{ on: 'command', command: 'UID FETCH', send: '$TAG NO [LIMIT] UID FETCH has partial results.\r\n' }]);
+        const client = await kit.connect({ uidOnly: true });
+        await client.mailboxOpen('INBOX');
+        await assert.rejects(client.fetchAll('1:3', { flags: true }, { uid: true }), (err: any) => {
+            assert.equal(err.code, 'MessageLimitExceeded');
+            assert.equal(err.serverResponseCode, 'LIMIT');
+            return true;
+        });
+        await client.logout();
+    });
+
+    it('reads a page answer without a PARTIAL item as an empty page', async t => {
+        const kit = await rfc(t, [{ on: 'command', command: 'UID SEARCH', times: 1, send: '* ESEARCH (TAG "$TAG") UID\r\n$TAG OK done\r\n' }]);
+        const client = await kit.connect({ uidOnly: true });
+        await client.mailboxOpen('INBOX');
+        assert.deepEqual(await client.search({}, { uid: true }), []);
+        await client.logout();
+    });
+
+    it('sends a search that is not a query object as one command', async t => {
+        const kit = await rfc(t, []);
+        const client = await kit.connect({ uidOnly: true });
+        await client.mailboxOpen('INBOX');
+        // every message, and the server stops at its limit: the highest UIDs
+        assert.deepEqual(await client.search(null, { uid: true }), [8, 9, 10, 11, 12]);
+        assert.deepEqual(await client.search(true, { uid: true }), [8, 9, 10, 11, 12]);
         await client.logout();
     });
 });

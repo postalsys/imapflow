@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { ImapFlow } from '../src/imap-flow.js';
+import { parser } from '../src/handler/imap-handler.js';
 
 // ---------------------------------------------------------------------------
 // Helpers for testing prototype methods on a mock context
@@ -28,6 +29,42 @@ function callFetch(ctx: any, range: any, query: any, options: any) {
 }
 
 describe('imapflow', () => {
+    it('gives a refusal over the message limit or a sequence number its error code', () => {
+        const code = (session: any, responseCode: string | false) => ImapFlow.prototype.limitErrorCode.call(session, responseCode);
+        assert.equal(code({ uidOnly: false }, 'MESSAGELIMIT'), 'MessageLimitExceeded');
+        assert.equal(code({ uidOnly: false }, 'UIDREQUIRED'), 'UidRequired');
+        // LIMIT is any implementation limit (RFC 5530), the message limit only on a UIDONLY session
+        assert.equal(code({ uidOnly: false }, 'LIMIT'), false);
+        assert.equal(code({ uidOnly: true }, 'LIMIT'), 'MessageLimitExceeded');
+        assert.equal(code({ uidOnly: true }, 'TRYCREATE'), false);
+        assert.equal(code({ uidOnly: true }, false), false);
+    });
+
+    it('reports a message limit notice with or without a selected mailbox', () => {
+        const events: any[] = [];
+        const session = (mailbox: any, uidOnly = false) => ({
+            uidOnly,
+            mailbox,
+            id: 'test-cid',
+            log: { warn: () => {} },
+            listenerCount: () => 1,
+            emit: (name: string, event: any) => events.push([name, event])
+        });
+        const note = (ctx: any, line: string) =>
+            parser(line).then(parsed => ImapFlow.prototype.noteMessageLimit.call(ctx, { command: 'UID STORE' } as any, parsed));
+        return (async () => {
+            await note(session({ path: 'INBOX' }), 'A1 OK [MESSAGELIMIT 5 8] done');
+            await note(session(false), 'A1 OK [MESSAGELIMIT 5] done');
+            // nothing to report: no code, and a UIDONLY session walks the mailbox itself
+            await note(session({ path: 'INBOX' }), 'A1 OK done');
+            await note(session({ path: 'INBOX' }, true), 'A1 OK [MESSAGELIMIT 5 8] done');
+            assert.deepEqual(events, [
+                ['messageLimit', { command: 'UID STORE', limit: 5, uid: 8, path: 'INBOX' }],
+                ['messageLimit', { command: 'UID STORE', limit: 5 }]
+            ]);
+        })();
+    });
+
     it('ID names the platform unless the caller sets or clears it', () => {
         const base = { host: 'localhost', port: 143, logger: false as const, auth: { user: 'a', pass: 'b' } };
         assert.equal(new ImapFlow(base).clientInfo.os, process.platform);
