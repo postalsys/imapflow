@@ -13,7 +13,8 @@ import { fileURLToPath } from 'node:url';
 //
 // A scenario is the body of an async function that gets `ImapFlow`, a `serve(handlers)` that
 // starts an in-process server answering the commands in `handlers` (and a minimal session
-// around them), and returns a JSON-serializable result for the test to check.
+// around them), and returns a JSON-serializable result for the test to check. A handler gets the
+// command line as `line`, and `globalThis.clientOptions` adds client options.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const entry = path.join(root, 'dist', 'cjs', 'imap-flow.js');
 
@@ -37,7 +38,7 @@ const serve = handlers =>
                     const name = command.toUpperCase() === 'UID' ? sub.toUpperCase() : command.toUpperCase();
                     const ok = text => socket.write(tag + ' OK ' + (text || 'done') + '\\r\\n');
                     if (handlers[name]) {
-                        handlers[name]({ socket, ok });
+                        handlers[name]({ socket, ok, line });
                     } else if (name === 'CAPABILITY') {
                         socket.write('* CAPABILITY IMAP4rev1\\r\\n');
                         ok();
@@ -61,7 +62,8 @@ const run = async () => {
         secure: false,
         logger: false,
         disableAutoIdle: true,
-        auth: { user: 'u', pass: 'p' }
+        auth: { user: 'u', pass: 'p' },
+        ...(globalThis.clientOptions || {})
     });
     client.on('error', () => {});
     try {
@@ -181,6 +183,61 @@ describe('heap budgets', { skip: process.versions.bun ? '--max-old-space-size is
             `
         );
         assert.deepEqual(result, [1]);
+    });
+    // A UIDONLY session under a message limit walks the mailbox a page at a time (uid-paging.ts):
+    // 300k messages are 300 commands for the search and 300 for the fetch. The search result is
+    // the only thing that grows with the mailbox, the pages themselves must not pile up
+    it('a paged search and fetch of 300k messages on a UIDONLY session fit in a 32 MB heap', () => {
+        const result = runCapped(
+            32,
+            `
+            const TOTAL = 300000;
+            const LIMIT = 1000;
+            const page = line => {
+                const from = Number(/(?:FETCH|SEARCH .* UID) (\\d+):/.exec(line)[1]);
+                const uids = [];
+                for (let uid = from; uid <= TOTAL && uids.length < LIMIT; uid++) {
+                    uids.push(uid);
+                }
+                return uids;
+            };
+            globalThis.clientOptions = { uidOnly: true };
+            globalThis.handlers = {
+                CAPABILITY({ socket, ok }) {
+                    socket.write('* CAPABILITY IMAP4rev1 ENABLE UIDONLY PARTIAL MESSAGELIMIT=' + LIMIT + '\\r\\n');
+                    ok();
+                },
+                ENABLE({ socket, ok }) {
+                    socket.write('* ENABLED UIDONLY\\r\\n');
+                    ok();
+                },
+                SEARCH({ socket, ok, line }) {
+                    socket.write('* SEARCH ' + page(line).join(' ') + '\\r\\n');
+                    ok();
+                },
+                FETCH({ socket, ok, line }) {
+                    socket.write(
+                        page(line)
+                            .map(uid => '* ' + uid + ' UIDFETCH (UID ' + uid + ' FLAGS (\\\\Seen))\\r\\n')
+                            .join('')
+                    );
+                    ok();
+                }
+            };
+            globalThis.scenario = async client => {
+                await client.mailboxOpen('INBOX');
+                const uids = await client.search({}, { uid: true });
+                let fetched = 0;
+                let last = 0;
+                for await (const message of client.fetch('1:*', { flags: true }, { uid: true })) {
+                    fetched++;
+                    last = message.uid;
+                }
+                return { uidOnly: client.uidOnly, found: uids.length, lastFound: uids[uids.length - 1], fetched, last };
+            };
+            `
+        );
+        assert.deepEqual(result, { uidOnly: true, found: 300000, lastFound: 300000, fetched: 300000, last: 300000 });
     });
     // Every part number repeats the numbers of its ancestors, so a 1.8 MB BODYSTRUCTURE of 900k
     // empty parts nested 95 deep took gigabytes. The structure is dropped from the row instead

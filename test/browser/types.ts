@@ -11,6 +11,8 @@ export interface PageScenario {
     doSTARTTLS?: boolean | undefined;
     /** Run the API tour, otherwise select INBOX and IDLE until the server adds a message */
     tour?: boolean | undefined;
+    /** Run the session in UIDONLY mode against a server with UIDONLY and a small message limit */
+    uidOnly?: boolean | undefined;
     /** Use the default (pino) logger instead of turning logging off */
     defaultLogger?: boolean | undefined;
 }

@@ -70,3 +70,14 @@ export const DEFAULT_STORAGE = {
         }
     }
 };
+
+// The message limit of the server a UIDONLY API tour runs against: below the three tour messages
+export const TOUR_MESSAGE_LIMIT = 2;
+
+// The ImapKit options of the API tour server. With `uidOnly` it gets UIDONLY and a message limit
+// small enough to split the tour's commands
+export const tourServerOptions = (uidOnly?: boolean | undefined, plugins: string[] = ALL_PLUGINS) => ({
+    plugins: uidOnly ? [...plugins, 'UIDONLY'] : plugins,
+    storage: DEFAULT_STORAGE,
+    ...(uidOnly ? { messageLimit: TOUR_MESSAGE_LIMIT } : {})
+});

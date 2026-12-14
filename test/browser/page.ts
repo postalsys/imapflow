@@ -8,7 +8,7 @@
 import { Duplex } from 'node:stream';
 import imapkit from 'imapkit/browser';
 import { ImapFlow, createStreamsTransport, type ImapTransport, type StreamsSocket } from '../../dist/esm/imap-flow.js';
-import { ALL_PLUGINS, DEFAULT_STORAGE } from '../fixtures/imapkit-config.js';
+import { ALL_PLUGINS, tourServerOptions } from '../fixtures/imapkit-config.js';
 import { runTour } from '../fixtures/api-tour.js';
 import type { PageResult, PageScenario } from './types.js';
 
@@ -123,7 +123,7 @@ const duplexTransport = (server: ImapKitServer): ImapTransport => ({
 
 const run = async (scenario: PageScenario): Promise<PageResult> => {
     const result: PageResult = { ok: false, steps: [], upgrades: 0, logs: [] };
-    const server = imapkit({ plugins: scenario.plugins || ALL_PLUGINS.filter(plugin => plugin !== 'COMPRESS'), storage: DEFAULT_STORAGE });
+    const server = imapkit(tourServerOptions(scenario.uidOnly, scenario.plugins || ALL_PLUGINS.filter(plugin => plugin !== 'COMPRESS')));
     const client = new ImapFlow({
         host: 'imapkit.invalid',
         port: 143,
@@ -134,6 +134,7 @@ const run = async (scenario: PageScenario): Promise<PageResult> => {
         logger: scenario.defaultLogger ? undefined : false,
         emitLogs: true,
         disableAutoIdle: true,
+        uidOnly: !!scenario.uidOnly,
         clientInfo: { name: 'imapflow-browser-test' }
     });
     client.on('log', entry => {

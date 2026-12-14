@@ -228,6 +228,8 @@ for (const flavor of Object.keys(FLAVORS)) {
             await client.mailboxOpen('INBOX');
             assert.equal(await client.messageFlagsAdd('1:*', ['\\Flagged'], { uid: true }), false);
             assert.deepEqual(await client.search({ flagged: true }, { uid: true }), []);
+            // an empty list of return options is a plain search
+            assert.deepEqual(await client.search({ flagged: true }, { uid: true, returnOptions: [] }), []);
             await client.logout();
         });
 
@@ -290,6 +292,11 @@ describe('imapkit UIDONLY: servers without it', () => {
         assert.ok(!kit.sent('PARTIAL'));
         assert.equal(await client.messageFlagsAdd('1:*', ['\\Flagged'], { uid: true }), true);
         assert.deepEqual(await client.search({ flagged: true }, { uid: true }), ALL_UIDS);
+        // a refused search and a refused delete are plain failures
+        kit.script.add({ on: 'command', command: 'UID SEARCH', times: 1, send: '$TAG NO [UNAVAILABLE] Try again later\r\n' });
+        assert.equal(await client.search({ flagged: true }, { uid: true }), false);
+        kit.script.add({ on: 'command', command: 'UID STORE', times: 1, send: '$TAG NO [UNAVAILABLE] Try again later\r\n' });
+        assert.equal(await client.messageDelete('1:3', { uid: true }), false);
         await client.logout();
     });
 });

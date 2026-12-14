@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import imapkit from 'imapkit';
-import { ALL_PLUGINS, DEFAULT_STORAGE } from './imapkit-config.js';
+import { TOUR_MESSAGE_LIMIT, tourServerOptions } from './imapkit-config.js';
 import { listen } from './scripted-server.js';
 import type { Scenario, ScenarioResult } from '../cloudflare/worker.js';
 import type { TourResult } from './api-tour.js';
@@ -20,10 +20,7 @@ export interface TourServer {
 export const details = (result: Pick<ScenarioResult, 'error' | 'logs'>): string => JSON.stringify(result.error) + '\n' + result.logs.join('\n');
 
 export const startTourServer = async (extra: Partial<Scenario> = {}): Promise<TourServer> => {
-    const server = imapkit({
-        plugins: ALL_PLUGINS,
-        storage: DEFAULT_STORAGE
-    });
+    const server = imapkit(tourServerOptions(extra.uidOnly));
     const bad: string[] = [];
     server.on('command', (event: { command: string; status: string }) => {
         if (event.status === 'BAD') {
@@ -47,10 +44,11 @@ export const startTourServer = async (extra: Partial<Scenario> = {}): Promise<To
     };
 };
 
-export const assertTour = (result: TourResult & Pick<ScenarioResult, 'ok' | 'error' | 'logs'>): void => {
+export const assertTour = (result: TourResult & Pick<ScenarioResult, 'ok' | 'error' | 'logs'>, uidOnly = false): void => {
     assert.equal(result.ok, true, details(result));
     assert.deepEqual(result.steps, [
         'connect',
+        'limits',
         'create',
         'rename',
         'subscribe',
@@ -72,6 +70,18 @@ export const assertTour = (result: TourResult & Pick<ScenarioResult, 'ok' | 'err
         'logout'
     ]);
     const tour = result.tour as Record<string, any>;
+    // ImapKit's MESSAGELIMIT plugin advertises 1000 unless told otherwise
+    assert.deepEqual(tour.limits, { uidOnly, messageLimit: uidOnly ? TOUR_MESSAGE_LIMIT : 1000 });
+    if (uidOnly) {
+        assert.ok(
+            result.logs.some(line => line.includes('(PARTIAL 1:' + TOUR_MESSAGE_LIMIT + ')')),
+            'the fetch of the mailbox was paged'
+        );
+        assert.ok(
+            result.logs.some(line => line.includes('UIDFETCH')),
+            'message data came as UIDFETCH'
+        );
+    }
     assert.equal(tour.create.path, 'Tour/Sub');
     assert.equal(tour.create.created, true);
     assert.deepEqual(tour.rename, { path: 'Tour/Sub', newPath: 'Tour/Box' });

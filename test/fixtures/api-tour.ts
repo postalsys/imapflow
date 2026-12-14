@@ -1,6 +1,8 @@
 // The API tour: one session that drives most of the public API (mailbox management, APPEND,
 // STATUS, FETCH of structure and parts, download() and downloadMany(), flags, SEARCH, COPY, MOVE,
-// EXPUNGE and QUOTA) against ImapKit with every plugin. Runtime neutral, so the Workers and celld
+// EXPUNGE and QUOTA) against ImapKit with every plugin. With the `uidOnly` option of a scenario
+// the same session runs in UIDONLY mode against a server with a message limit of 2, so every
+// command over the three tour messages is split. Runtime neutral, so the Workers and celld
 // harnesses and the browser page run the same session; test/cloudflare/tour.ts checks the result.
 //
 // Imports only the ImapFlow type: each runtime passes a client of the build it loads.
@@ -33,6 +35,8 @@ export type TourClient = Pick<
     | 'messageDelete'
     | 'mailbox'
     | 'getQuota'
+    | 'uidOnly'
+    | 'messageLimit'
 >;
 
 export interface TourResult {
@@ -77,6 +81,9 @@ export const runTour = async (client: TourClient, result: TourResult): Promise<v
         result.steps.push(name);
     };
 
+    // The tour addresses messages by UID and its ranges mean the same in both numberings, so it
+    // also runs on a UIDONLY session, where the message limit splits what it sends
+    step('limits', { uidOnly: client.uidOnly, messageLimit: client.messageLimit });
     step('create', await client.mailboxCreate(['Tour', 'Sub']));
     step('rename', await client.mailboxRename(['Tour', 'Sub'], ['Tour', 'Box']));
     const path = (tour.rename as { newPath: string }).newPath;

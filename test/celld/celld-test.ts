@@ -200,6 +200,16 @@ describe('celld', { timeout: 12 * 60 * 1000, skip: !process.env.CI && !dockerAva
         assert.ok(Array.isArray(result.search) && result.search.includes(appended.uid));
     });
 
+    it('runs the API tour in UIDONLY mode under a message limit', async () => {
+        const tourServer = await startTourServer({ transport: 'sockets', uidOnly: true, logRaw: true });
+        try {
+            assertTour(await run(tourServer.scenario), true);
+            assert.deepEqual(tourServer.bad, [], 'ImapKit answered client input with BAD');
+        } finally {
+            await tourServer.close();
+        }
+    });
+
     it('runs the API tour against ImapKit', async () => {
         // mailbox management, STATUS, FETCH of structure and parts, download() and downloadMany(),
         // flags, SEARCH, COPY, MOVE, EXPUNGE and QUOTA against a server with every extension

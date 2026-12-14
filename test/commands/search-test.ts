@@ -366,6 +366,21 @@ describe('commands/search', () => {
         assert.deepEqual(await searchCommand(connection, {}, { uid: true, returnOptions: ['COUNT', { partial: '1:3' }] }), [1, 2, 3]);
         assert.ok(!JSON.stringify(calls[0]).includes('RETURN'));
     });
+    it('Commands: search sends a plain SEARCH when no return option is usable', async () => {
+        const calls: any[] = [];
+        const connection = createMockConnection({
+            state: 3,
+            capabilities: new Map([['ESEARCH', true]]),
+            exec: async (cmd: any, attrs: any, opts: any) => {
+                calls.push(attrs);
+                await opts.untagged.SEARCH({ numbers: [4, 2] });
+                return { next: () => {}, response: { tag: 'A1' } };
+            }
+        });
+
+        assert.deepEqual(await searchCommand(connection, {}, { uid: true, returnOptions: [{} as any] }), [2, 4]);
+        assert.ok(!JSON.stringify(calls[0]).includes('RETURN'));
+    });
     it('Commands: search rejects when the server throttled it', async () => {
         // Microsoft 365 answers a throttled command with BAD, which asks to try again later
         const failure: any = new Error('Request is throttled');

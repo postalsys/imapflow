@@ -237,6 +237,16 @@ describe('Cloudflare Workers', { timeout: 10 * 60 * 1000 }, () => {
         assert.ok(server.commands.includes('IDLE') && server.commands.includes('DONE'), 'IDLE was entered and broken with DONE');
     });
 
+    it('runs the API tour in UIDONLY mode under a message limit', async () => {
+        const tourServer = await startTourServer({ transport: 'sockets', uidOnly: true, logRaw: true });
+        try {
+            assertTour(await run(tourServer.scenario), true);
+            assert.deepEqual(tourServer.bad, [], 'ImapKit answered client input with BAD');
+        } finally {
+            await tourServer.close();
+        }
+    });
+
     for (const transport of [undefined, 'sockets'] as const) {
         it(`runs the API tour against ImapKit over ${transport ? 'createSocketsTransport()' : 'node:net'}`, async () => {
             const tourServer = await startTourServer({ transport });

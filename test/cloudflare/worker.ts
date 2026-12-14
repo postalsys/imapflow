@@ -39,6 +39,8 @@ export interface Scenario {
     idle?: boolean | undefined;
     /** Run the API tour (runTour) instead of the default session, needs a full server such as ImapKit */
     tour?: boolean | undefined;
+    /** Run the session in UIDONLY mode (the `uidOnly` option), needs a server with UIDONLY */
+    uidOnly?: boolean | undefined;
 }
 
 export interface ScenarioResult {
@@ -90,6 +92,7 @@ export const createClient = (scenario: Scenario, result: ScenarioResult): ImapFl
         logRaw: !!scenario.logRaw,
         disableAutoIdle: true,
         disableCompression: !!scenario.disableCompression,
+        uidOnly: !!scenario.uidOnly,
         connectionTimeout: 15 * 1000,
         greetingTimeout: 15 * 1000,
         socketTimeout: scenario.socketTimeout || 15 * 1000,

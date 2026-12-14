@@ -281,7 +281,9 @@ export const generateResponse = (rng: Rng): GeneratedResponse => {
             let name = rng.pick(['EXISTS', 'EXPUNGE', 'RECENT']);
             parts.push({ wire: [ascii(name)], value: { type: 'ATOM', value: name } });
         } else {
-            parts.push({ wire: [ascii('FETCH')], value: { type: 'ATOM', value: 'FETCH' } });
+            // RFC 9586: on a UIDONLY session the same data arrives as "* <uid> UIDFETCH (...)"
+            let name = rng.chance(0.25) ? 'UIDFETCH' : 'FETCH';
+            parts.push({ wire: [ascii(name)], value: { type: 'ATOM', value: name } });
             let items: Part[] = [];
             let count = rng.int(1, 6);
             for (let i = 0; i < count; i++) {
