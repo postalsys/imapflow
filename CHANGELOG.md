@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.14.0](https://github.com/postalsys/imapflow/compare/v2.13.0...v2.14.0) (2026-12-14)
+
+
+### Features
+
+* send the OS release as os-version in the ID command ([8b51db0](https://github.com/postalsys/imapflow/commit/8b51db0f43f3a0adbefea3b0208f52e144e8524f))
+
 ## [2.13.0](https://github.com/postalsys/imapflow/compare/v2.12.4...v2.13.0) (2026-12-14)
 
 
