@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import tls from 'node:tls';
+import os from 'node:os';
 import { makeClient, makeSocketStub } from './fixtures/test-client.js';
 import { ImapStream } from '../src/handler/imap-stream.js';
 
@@ -78,6 +79,50 @@ describe('runtime-compat: client identification', () => {
             Object.defineProperty(process, 'platform', original);
         }
         assert.equal(makeClient().clientInfo.os, process.platform);
+    });
+
+    it('Runtime: the OS version is added from node:os unless the caller describes the OS', async t => {
+        const byDefault = makeClient();
+        assert.ok(!('os-version' in byDefault.clientInfo));
+        await byDefault.addOsVersion();
+        assert.equal(byDefault.clientInfo['os-version'], os.release());
+
+        for (const clientInfo of [{ os: 'TestOS' }, { os: false }, { 'os-version': '1.2' }, { 'os-version': false }] as const) {
+            const client = makeClient({ clientInfo });
+            await client.addOsVersion();
+            assert.deepEqual(client.clientInfo['os-version'], (clientInfo as Record<string, unknown>)['os-version']);
+        }
+
+        // a runtime without a platform name sends neither field
+        const original = Object.getOwnPropertyDescriptor(process, 'platform')!;
+        try {
+            Object.defineProperty(process, 'platform', { value: undefined, configurable: true });
+            const bare = makeClient();
+            await bare.addOsVersion();
+            assert.ok(!('os' in bare.clientInfo) && !('os-version' in bare.clientInfo));
+        } finally {
+            Object.defineProperty(process, 'platform', original);
+        }
+
+        // a runtime whose node:os reports nothing, or has no release() at all (celld, the browser shim)
+        const release = t.mock.method(os, 'release', () => '');
+        const empty = makeClient();
+        await empty.addOsVersion();
+        assert.ok(!('os-version' in empty.clientInfo));
+        release.mock.mockImplementation(() => 5 as unknown as string);
+        const odd = makeClient();
+        await odd.addOsVersion();
+        assert.ok(!('os-version' in odd.clientInfo));
+        release.mock.mockImplementation(() => {
+            throw new Error('not implemented');
+        });
+        const missing = makeClient();
+        await missing.addOsVersion();
+        assert.ok(!('os-version' in missing.clientInfo));
+        // asked once per client
+        release.mock.mockImplementation(() => 'later');
+        await missing.addOsVersion();
+        assert.ok(!('os-version' in missing.clientInfo));
     });
 });
 

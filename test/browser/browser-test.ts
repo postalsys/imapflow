@@ -17,7 +17,7 @@ const md5Shim = (input: string): string => createHashShim('md5').update(input).d
 // Runs the built ES module output in headless Chrome. test/browser/page.ts is bundled with esbuild
 // the way an application bundles ImapFlow for a browser: the Node.js builtins it imports are
 // replaced (node:stream with readable-stream, node:events with events, Buffer from buffer,
-// node:crypto with an MD5 shim, node:zlib, node:net, node:tls and node:dns with stubs). There
+// node:crypto with an MD5 shim, node:zlib, node:net, node:tls, node:dns and node:os with stubs). There
 // are no sockets in a browser, so the sessions run through the transport option over in-memory
 // connections to the browser build of ImapKit in the same page.
 //
@@ -52,6 +52,7 @@ const bundle = async (): Promise<string> => {
             tls: shim('unsupported.js'),
             'node:dns': shim('unsupported.js'),
             dns: shim('unsupported.js'),
+            'node:os': shim('unsupported.js'),
             path: shim('path.js')
         },
         inject: [shim('globals.js')],
@@ -140,6 +141,11 @@ describe('Browser', { timeout: 5 * 60 * 1000 }, () => {
         assert.equal(result.upgrades, 1, 'the connection was upgraded once');
         assert.equal(result.secureConnection, true);
         assert.ok(!result.capabilities?.includes('STARTTLS'), 'the capabilities were read again after the upgrade');
+    });
+
+    test('runs the API tour in UIDONLY mode under a message limit', async () => {
+        const result = await run({ transport: 'streams', tour: true, uidOnly: true });
+        assertTour(result, true);
     });
 
     test('runs the API tour through a hand-written transport, hashing message ids with MD5', async () => {

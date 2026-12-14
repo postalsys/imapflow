@@ -611,6 +611,10 @@ export class ImapFlow extends EventEmitter {
     /** @internal */
     _starttlsHadTrailingData: boolean;
 
+    // Set once the ID fields were completed with the OS version, see addOsVersion()
+    /** @internal */
+    _osVersionChecked: boolean;
+
     /**
      * Enabled capabilities. Usually `CONDSTORE` and `UTF8=ACCEPT` if server supports these.
      */
@@ -894,7 +898,8 @@ export class ImapFlow extends EventEmitter {
         this.id = this.options.id || this.getRandomId();
 
         // The platform name where the runtime tells it (Yahoo asks clients to send `os` and
-        // `os-version`). The version has no runtime neutral source, callers set it in `clientInfo`
+        // `os-version`). The version comes from node:os, which is not there on every runtime, so
+        // it is added when the ID command is first sent, see addOsVersion()
         let platform: unknown = globalThis.process && globalThis.process.platform;
         this.clientInfo = Object.assign(
             {
@@ -986,6 +991,7 @@ export class ImapFlow extends EventEmitter {
         this.expectCapabilityUpdate = false; // force CAPABILITY after LOGIN
 
         this._starttlsHadTrailingData = false;
+        this._osVersionChecked = false;
 
         this.enabled = new Set();
         this.uidOnly = false;
@@ -2212,14 +2218,14 @@ export class ImapFlow extends EventEmitter {
         // the client can not tie to ID, which then waits for the socket timeout (Namecheap
         // Private Email). The capability list was refreshed by the upgrade.
         if (this.capabilities.has('ID')) {
-            this.idRequested = await this.run('ID', this.clientInfo);
+            this.idRequested = await this.requestId();
         }
 
         await this.authenticate();
 
         if ((!this.idRequested || Object.keys(this.idRequested).length < 2) && this.capabilities.has('ID')) {
             // re-request ID after LOGIN
-            this.idRequested = await this.run('ID', this.clientInfo);
+            this.idRequested = await this.requestId();
         }
 
         let serverName = this.serverInfo?.name;
@@ -2261,6 +2267,32 @@ export class ImapFlow extends EventEmitter {
         }
 
         this.usable = true;
+    }
+
+    /** @internal */
+    async requestId(): Promise<IdInfoObject | false> {
+        await this.addOsVersion();
+        return await this.run('ID', this.clientInfo);
+    }
+
+    // Adds `os-version` to the ID fields next to the default `os`, unless the caller set either
+    // of them. node:os is loaded on demand and only here: a runtime or a bundle without it
+    // (celld, a browser build) must still load the library, and then sends no version.
+    /** @internal */
+    async addOsVersion(): Promise<void> {
+        let given = this.options.clientInfo || {};
+        if (this._osVersionChecked || !this.clientInfo.os || 'os' in given || 'os-version' in given) {
+            return;
+        }
+        this._osVersionChecked = true;
+        try {
+            let release: unknown = (await import('node:os')).default.release();
+            if (typeof release === 'string' && release) {
+                this.clientInfo['os-version'] = release;
+            }
+        } catch {
+            // no node:os on this runtime
+        }
     }
 
     // UIDONLY (RFC 9586) is asked for by the caller, who then addresses every message by UID, so
@@ -2351,11 +2383,11 @@ export class ImapFlow extends EventEmitter {
             command,
             (set): Promise<CopyResponseObject | false> => this.run(command, set, destination, options),
             (first, next) => {
-                if (first && next && next.uidMap) {
-                    first.uidMap = first.uidMap || new Map();
-                    for (let [source, target] of next.uidMap) {
-                        first.uidMap.set(source, target);
-                    }
+                // runChunked() only merges results of commands that succeeded
+                let merged = first as CopyResponseObject;
+                for (let [source, target] of (next as CopyResponseObject).uidMap || []) {
+                    merged.uidMap = merged.uidMap || new Map();
+                    merged.uidMap.set(source, target);
                 }
             }
         );
@@ -4536,8 +4568,10 @@ export class ImapFlow extends EventEmitter {
             if (query && typeof query === 'object' && query.seq) {
                 throw createImapError('The seq search key is not available on a UIDONLY session', 'UidRequired', { command: 'SEARCH' });
             }
-            if (!options || !options.returnOptions || !options.returnOptions.length) {
-                return await searchPaged(this, query, options || {});
+            // requireUid() made sure of the options
+            let searchOptions = options as SearchOptions;
+            if (!searchOptions.returnOptions || !searchOptions.returnOptions.length) {
+                return await searchPaged(this, query, searchOptions);
             }
         }
 

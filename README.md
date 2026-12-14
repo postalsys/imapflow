@@ -175,7 +175,7 @@ Without the option nothing changes. If a server then answers a command for only 
 - **No CONDSTORE** - `changedSince` is ignored and `fetch()` returns every message of the range.
 - **Paged search** - `search(query, { uid: true, returnOptions: [{ partial: '1:100' }] })` returns `{ partial: { range, messages } }`. Yahoo cuts the page out of the mailbox first and applies the other search keys to it afterwards, so a page can hold fewer matches than asked for while more exist.
 - **Message limit** - Yahoo advertises `MESSAGELIMIT=1000` and applies it on UIDONLY sessions, see above.
-- **Client identification** - Yahoo asks clients to send `os` and `os-version` in the ID command. ImapFlow sends `os` where the runtime reports a platform name, set both through `clientInfo: { os, 'os-version': ... }` if you need them.
+- **Client identification** - Yahoo asks clients to send `os` and `os-version` in the ID command. ImapFlow sends the platform name and the OS release where the runtime reports them (`process.platform` and `node:os`). Set them yourself through `clientInfo: { os, 'os-version': ... }`, or to `false` to leave them out.
 
 ## Documentation
 

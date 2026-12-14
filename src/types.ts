@@ -280,7 +280,7 @@ export interface IdInfoObject {
     version?: string | false | undefined;
     /** Name of the operating system. Defaults to the platform name the runtime reports, when it reports one */
     os?: string | false | undefined;
-    /** Version of the operating system. Not sent by default */
+    /** Version of the operating system. Defaults to the release the runtime reports through `node:os`, when `os` is the default as well and the runtime has that module */
     'os-version'?: string | false | undefined;
     /** Vendor of the client/server */
     vendor?: string | false | undefined;

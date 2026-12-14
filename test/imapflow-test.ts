@@ -65,6 +65,35 @@ describe('imapflow', () => {
         })();
     });
 
+    it('merges the UID maps of a COPY that was split under a message limit', async () => {
+        const session = (results: any[]) => ({
+            pagingLimit: () => 2,
+            run: async () => results.shift()
+        });
+        const copy = (results: any[]) => ImapFlow.prototype.copyChunked.call(session(results) as any, 'COPY', '1,2,3,4', 'Archive', { uid: true });
+        const map = (...pairs: [number, number][]) => new Map(pairs);
+
+        let merged: any = await copy([
+            { destination: 'Archive', uidMap: map([1, 11], [2, 12]) },
+            { destination: 'Archive', uidMap: map([3, 13], [4, 14]) }
+        ]);
+        assert.deepEqual(
+            [...merged.uidMap],
+            [
+                [1, 11],
+                [2, 12],
+                [3, 13],
+                [4, 14]
+            ]
+        );
+        // a server without UIDPLUS reports no map, for some commands or for all of them
+        merged = await copy([{ destination: 'Archive' }, { destination: 'Archive', uidMap: map([3, 13]) }]);
+        assert.deepEqual([...merged.uidMap], [[3, 13]]);
+        merged = await copy([{ destination: 'Archive' }, { destination: 'Archive' }]);
+        assert.deepEqual(merged, { destination: 'Archive' });
+        assert.equal(await copy([false]), false);
+    });
+
     it('ID names the platform unless the caller sets or clears it', () => {
         const base = { host: 'localhost', port: 143, logger: false as const, auth: { user: 'a', pass: 'b' } };
         assert.equal(new ImapFlow(base).clientInfo.os, process.platform);
