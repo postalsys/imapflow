@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.13.0](https://github.com/postalsys/imapflow/compare/v2.12.4...v2.13.0) (2026-12-14)
+
+
+### Features
+
+* add UIDONLY mode with paging under the server's message limit ([e8d9ab0](https://github.com/postalsys/imapflow/commit/e8d9ab0ef73372183d26da359de7a120a6d1a463))
+
+
+### Bug Fixes
+
+* send the APPEND message only after the server asked for it ([60c08ed](https://github.com/postalsys/imapflow/commit/60c08eda6537c5e5a98b56d8d5ad558a27ef9e08))
+
 ## [2.12.4](https://github.com/postalsys/imapflow/compare/v2.12.3...v2.12.4) (2026-12-13)
 
 
