@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.15.0](https://github.com/postalsys/imapflow/compare/v2.14.0...v2.15.0) (2026-12-14)
+
+
+### Features
+
+* let uidOnly: 'auto' use UIDONLY mode where the server offers it ([b30276d](https://github.com/postalsys/imapflow/commit/b30276d4cafa1eddcf1102171863953dc9a9a780))
+
 ## [2.14.0](https://github.com/postalsys/imapflow/compare/v2.13.0...v2.14.0) (2026-12-14)
 
 
