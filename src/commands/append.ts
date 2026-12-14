@@ -139,7 +139,11 @@ export default async function append(
         isLiteral8 = message.indexOf(0) >= 0;
     }
 
-    attributes.push({ type: 'LITERAL', value: message, isLiteral8 });
+    // Always a synchronizing literal, whatever LITERAL+ or LITERAL- would allow: a server may
+    // refuse the APPEND before it reads the literal (Yahoo does for a keyword it does not
+    // accept) and then parse message bytes that are already on the wire as commands. Waiting
+    // for the continuation request means a refused message is never sent at all.
+    attributes.push({ type: 'LITERAL', value: message, isLiteral8, synchronizing: true });
 
     let map: AppendResult = { destination };
     if (connection.mailbox && connection.mailbox.path) {

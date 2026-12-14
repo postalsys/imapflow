@@ -15,6 +15,11 @@ export interface ImapAttributeNode {
     sensitive?: boolean | undefined;
     /** Emit the literal as a literal8 (RFC 3516) */
     isLiteral8?: boolean | undefined;
+    /**
+     * Emit the literal as a synchronizing one even when the server allows a non-synchronizing
+     * literal (RFC 7888), so its bytes are sent only after the server asked for them
+     */
+    synchronizing?: boolean | undefined;
 }
 
 /**

@@ -217,8 +217,9 @@ function compiler(response: ImapCompileInput, options?: CompilerOptions | undefi
 
                     // Append '+' to the size marker only when the extension actually permits a
                     // non-synchronizing literal of this size (RFC 7888): LITERAL+ always,
-                    // LITERAL- only up to 4096 bytes
-                    let usePlus = literalPlus || (literalMinus && literalLength <= 4096);
+                    // LITERAL- only up to 4096 bytes. A node marked `synchronizing` opts out: its
+                    // bytes must not be on the wire before the server accepted the command
+                    let usePlus = !node.synchronizing && (literalPlus || (literalMinus && literalLength <= 4096));
                     // canAppend: whether the literal data can be sent in the same buffer segment -
                     // non-synchronizing literals always, and everything in single-buffer mode
                     // (asArray false), which has no continuation flow

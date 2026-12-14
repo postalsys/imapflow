@@ -505,6 +505,22 @@ describe('imap-compiler', () => {
             ).map(entry => entry.toString()),
             ['* CMD {10+}\r\nTere tere! {9+}\r\nVana kere "zzz"']
         ));
+    it('IMAP Compiler: a synchronizing literal ignores LITERAL+ and LITERAL-', async () => {
+        const command = {
+            tag: 'A1',
+            command: 'APPEND',
+            attributes: [
+                { type: 'ATOM', value: 'INBOX' },
+                { type: 'LITERAL', value: 'Tere tere!', synchronizing: true }
+            ]
+        };
+        for (const options of [{ literalPlus: true }, { literalMinus: true }]) {
+            assert.deepEqual(
+                compiler(command, { asArray: true, ...options }).map(entry => entry.toString()),
+                ['A1 APPEND INBOX {10}\r\n', 'Tere tere!']
+            );
+        }
+    });
     it('IMAP Compiler: LITERAL array without tag/command', async () =>
         assert.deepEqual(
             (

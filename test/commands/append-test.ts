@@ -347,6 +347,24 @@ describe('commands/append', () => {
         assert.ok(literalAttr);
         assert.equal(literalAttr.isLiteral8, false);
     });
+    it('Commands: append marks the message literal as synchronizing', async () => {
+        let literalAttr: any = null;
+        const connection = createMockConnection({
+            state: 2,
+            capabilities: new Map([['LITERAL+', true]]),
+            mailbox: { path: 'INBOX' },
+            exec: async (cmd: any, attrs: any) => {
+                literalAttr = attrs.find((a: any) => a.type === 'LITERAL');
+                return {
+                    next: () => {},
+                    response: { attributes: [] }
+                };
+            }
+        });
+
+        await appendCommand(connection, 'Other', 'From: a@example.com\r\n\r\ntest', ['$Custom']);
+        assert.equal(literalAttr.synchronizing, true);
+    });
     it('Commands: append handles error', async () => {
         const connection = createMockConnection({
             state: 2,
