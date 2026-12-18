@@ -49,7 +49,10 @@ export interface ImapFlowOptions {
     auth?: AuthOptions | undefined;
     /** Client identification info sent to the server if server supports ID extension */
     clientInfo?: IdInfoObject | undefined;
-    /** If true, then do not start IDLE when connection is established */
+    /**
+     * If true, then IDLE is never started or restarted automatically, only by calling `idle()`.
+     * A manual IDLE ends when any other command runs, the `socketTimeout` keepalive NOOP included
+     */
     disableAutoIdle?: boolean | undefined;
     /**
      * Hash algorithm (any name Node's crypto supports) for the fallback message `id` that is

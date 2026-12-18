@@ -4258,6 +4258,11 @@ export class ImapFlow extends EventEmitter {
      * holder may idle inside its own lock, and idle() can not tell it from another caller. Code that
      * holds no lock passes `{ whenFree: true }` to wait for the connection to be free first.
      *
+     * Any other command breaks IDLE and the returned promise settles. That includes the NOOP
+     * keepalive sent when the connection stays quiet for `socketTimeout`. With `disableAutoIdle`
+     * set, nothing starts IDLE again after that, so call `idle()` again once it settles to keep
+     * listening.
+     *
      * @param options IDLE options
      * @returns `false` if IDLE failed, `undefined` otherwise
      *
