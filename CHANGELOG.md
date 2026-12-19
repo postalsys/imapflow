@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.15.1](https://github.com/postalsys/imapflow/compare/v2.15.0...v2.15.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* update dependencies ([b0b4648](https://github.com/postalsys/imapflow/commit/b0b4648cb2f0357e20e3333c49ba88ba9e1afe27))
+
 ## [2.15.0](https://github.com/postalsys/imapflow/compare/v2.14.0...v2.15.0) (2026-12-14)
 
 
