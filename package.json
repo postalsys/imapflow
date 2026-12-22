@@ -83,7 +83,7 @@
         "eslint": "10.17.0",
         "eslint-config-prettier": "10.2.0",
         "events": "3.3.0",
-        "globals": "17.15.0",
+        "globals": "17.15.1",
         "imapkit": "6.5.0",
         "playwright-core": "1.66.1",
         "prettier": "3.10.3",
@@ -94,8 +94,8 @@
         "tsx": "4.23.16",
         "types-node-legacy": "npm:@types/node@20.0.0",
         "typescript": "6.0.3",
-        "typescript-eslint": "8.76.0",
-        "wrangler": "4.176.0"
+        "typescript-eslint": "8.77.0",
+        "wrangler": "4.177.0"
     },
     "dependencies": {
         "@zone-eu/mailsplit": "5.4.32",
