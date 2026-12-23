@@ -98,7 +98,7 @@
         "wrangler": "4.177.0"
     },
     "dependencies": {
-        "@zone-eu/mailsplit": "5.4.32",
+        "@zone-eu/mailsplit": "5.4.33",
         "encoding-japanese": "2.5.0",
         "iconv-lite": "0.7.3",
         "libbase64": "1.4.1",
@@ -112,6 +112,6 @@
     },
     "overrides": {
         "glob": "14.0.6",
-        "minimatch": "11.0.8"
+        "minimatch": "11.0.22"
     }
 }
