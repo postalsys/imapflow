@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.15.2](https://github.com/postalsys/imapflow/compare/v2.15.1...v2.15.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* bound what short server responses can cost ([ac9c683](https://github.com/postalsys/imapflow/commit/ac9c6836f346157dcfde7898f1ce649e97e6268b))
+* **deps:** update mailsplit, and minimatch in the dev tooling ([02c50d6](https://github.com/postalsys/imapflow/commit/02c50d62244bff3c417dd29e7229b0714e60a603))
+
 ## [2.15.1](https://github.com/postalsys/imapflow/compare/v2.15.0...v2.15.1) (2026-12-19)
 
 
