@@ -1,5 +1,5 @@
 import { normalizePath, encodePath, hasCapability, reportCommandError, getSelectedMailbox } from '../tools.js';
-import { parseCopyUid } from './copyuid-parser.js';
+import { copyUidSection, parseCopyUid } from './copyuid-parser.js';
 import type { ImapFlow, ExecResponse } from '../imap-flow.js';
 import type { ImapAttributeNode, ImapResponse } from '../handler/types.js';
 import type { CopyResponseObject, MessageRangeOptions } from '../types.js';
@@ -50,18 +50,26 @@ export default async function move(
     }
 
     let response: ExecResponse;
+    let untaggedCopyUid: ImapResponse | undefined;
     try {
         // Some servers send COPYUID in an untagged OK before the tagged response,
         // others include it in the tagged OK. We check both to be safe.
         response = await connection.exec(options.uid ? 'UID MOVE' : 'MOVE', attributes, {
             untagged: {
                 OK: async (untagged: ImapResponse) => {
-                    parseCopyUid(untagged, map);
+                    // Only the last one counts, so it is read once the command completed: a
+                    // server could send any number of them, each naming a million messages
+                    if (copyUidSection(untagged)) {
+                        untaggedCopyUid = untagged;
+                    }
                 }
             }
         });
         response.next();
 
+        if (untaggedCopyUid) {
+            parseCopyUid(untaggedCopyUid, map);
+        }
         parseCopyUid(response.response, map);
         return map;
     } catch (err: any) {

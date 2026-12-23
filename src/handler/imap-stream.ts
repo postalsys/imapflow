@@ -1,9 +1,15 @@
 import { Transform, type TransformCallback } from 'node:stream';
 import { createConnectionLogger } from '../logger.js';
-import { MAX_LITERAL_SIZE, MAX_LINE_SIZE, MAX_RESPONSE_SIZE, normalizeLimit, createLiteralTooLargeError } from './limits.js';
+import { MAX_LITERAL_SIZE, MAX_LINE_SIZE, MAX_RESPONSE_SIZE, MAX_RESPONSE_TOKENS, normalizeLimit, createLiteralTooLargeError } from './limits.js';
 import { createImapError } from '../errors.js';
 import type { Logger, InternalLogger } from '../types.js';
 import type { ImapStreamItem } from './types.js';
+
+// How long buffered input is processed before other work of the process gets a turn, in ms
+const MAX_BLOCK_TIME = 20;
+
+// Shared by all empty literals, a response can hold very many of them
+const EMPTY_LITERAL = Buffer.alloc(0);
 
 const LINE = 0x01;
 const LITERAL = 0x02;
@@ -52,6 +58,13 @@ export interface ImapStreamOptions {
      * parsed.
      */
     maxResponseSize?: number | undefined;
+    /**
+     * Maximum number of tokens in a single response, see MAX_RESPONSE_TOKENS. The tokens are
+     * counted by the parser once the response is complete, but every literal is one of them and
+     * leaves two buffers behind while the response is assembled, so more literals than this are
+     * refused here. Terminal: the stream is destroyed with a `TooManyTokens` error.
+     */
+    maxResponseTokens?: number | undefined;
 }
 
 /**
@@ -78,6 +91,7 @@ export class ImapStream extends Transform {
     maxLineLength: number;
     maxLiteralSize: number;
     maxResponseSize: number;
+    maxResponseTokens: number;
     state: number;
     literalWaiting: number;
     inputBuffer: Buffer[];
@@ -125,6 +139,8 @@ export class ImapStream extends Transform {
         this.maxLiteralSize = normalizeLimit(this.options.maxLiteralSize, MAX_LITERAL_SIZE);
 
         this.maxResponseSize = normalizeLimit(this.options.maxResponseSize, MAX_RESPONSE_SIZE);
+
+        this.maxResponseTokens = normalizeLimit(this.options.maxResponseTokens, MAX_RESPONSE_TOKENS);
 
         this.state = LINE;
         this.literalWaiting = 0;
@@ -310,6 +326,22 @@ export class ImapStream extends Transform {
     }
 
     /**
+     * Enforces the token limit for the literals of the response being assembled, before the
+     * marker line of another one is buffered. `{0}` costs a few bytes on the wire, so the byte
+     * limits do not bound how many buffers a response is made of.
+     *
+     * @returns True if one more literal is within the limit, false if the stream was failed.
+     */
+    checkLiteralCount(): boolean {
+        if (this.literals.length < this.maxResponseTokens) {
+            return true;
+        }
+        return this.failStream(
+            createImapError(`Response has more than ${this.maxResponseTokens} literals`, 'TooManyTokens', { maxSize: this.maxResponseTokens })
+        );
+    }
+
+    /**
      * Processes a single input chunk of raw data. In LINE state, scans for LF-terminated
      * lines and checks for literal markers. In LITERAL state, collects the expected number
      * of literal bytes. When a complete command (with all its literals) is assembled, it is
@@ -369,6 +401,10 @@ export class ImapStream extends Transform {
                         // literal bytes against the cumulative per-response budget, so a
                         // response assembled from many tokens stays bounded as a whole
                         if (!this.checkResponseSize(line.length + (isLiteralMarker ? this.literalWaiting : 0))) {
+                            return null;
+                        }
+
+                        if (isLiteralMarker && !this.checkLiteralCount()) {
                             return null;
                         }
 
@@ -447,7 +483,7 @@ export class ImapStream extends Transform {
                 this.literalWaiting -= bytesToRead;
 
                 if (this.literalWaiting === 0) {
-                    this.literals.push(Buffer.concat(this.literalBuffer));
+                    this.literals.push(this.literalBuffer.some(chunk => chunk.length) ? Buffer.concat(this.literalBuffer) : EMPTY_LITERAL);
                     this.literalBuffer = [];
                     this.state = LINE;
 
@@ -463,8 +499,9 @@ export class ImapStream extends Transform {
 
     /**
      * Drains the input queue by processing each queued chunk sequentially.
-     * Yields to the event loop every 10 chunks to prevent CPU blocking on
-     * large bursts of incoming data.
+     * Yields to the event loop every 10 chunks, or sooner once they took MAX_BLOCK_TIME, to
+     * prevent CPU blocking on large bursts of incoming data. A chunk of small responses takes far
+     * longer than one of message content, as the consumer handles each response in between.
      *
      * The `processingInput` guard is cleared in the same synchronous step that finds the queue
      * empty. Clearing it later (in a promise handler) leaves a gap of a few microtasks where a
@@ -476,6 +513,7 @@ export class ImapStream extends Transform {
         try {
             let data: ImapStreamInputItem | undefined;
             let processedCount = 0;
+            let turnStarted = Date.now();
             while (!this.destroyed && (data = this.inputQueue.shift())) {
                 this.activeInput = data;
                 await this.processInputChunk(data.chunk);
@@ -483,10 +521,10 @@ export class ImapStream extends Transform {
                 // mark chunk as processed
                 this.releaseInput(data);
 
-                // Yield to event loop every 10 chunks to prevent CPU blocking
                 processedCount++;
-                if (processedCount % 10 === 0) {
+                if (processedCount % 10 === 0 || Date.now() - turnStarted >= MAX_BLOCK_TIME) {
                     await new Promise(resolve => setImmediate(resolve));
+                    turnStarted = Date.now();
                 }
             }
         } finally {

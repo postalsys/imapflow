@@ -322,4 +322,51 @@ describe('heap budgets', { skip: process.versions.bun ? '--max-old-space-size is
         );
         assert.deepEqual(result, { error: 'TooManyTokens' });
     });
+    // Every "{0}" leaves two buffers behind, some 70 times its size on the wire. The token limit
+    // has to stop them while the response is still being received, here one that never ends
+    it('a response of 2M empty literals fails the connection within a 64 MB heap', () => {
+        const result = runCapped(
+            64,
+            `
+            globalThis.handlers = {
+                NOOP({ socket }) {
+                    socket.write('* OK ');
+                    const chunk = '{0}\\r\\n'.repeat(100000);
+                    for (let i = 0; i < 20; i++) {
+                        socket.write(chunk);
+                    }
+                }
+            };
+            globalThis.clientOptions = { maxResponseTokens: 1000 };
+            globalThis.scenario = async client => {
+                let error = null;
+                client.on('error', err => (error = error || err.code));
+                const closed = new Promise(resolve => client.once('close', resolve));
+                await client.noop();
+                await closed;
+                return { error };
+            };
+            `
+        );
+        assert.deepEqual(result, { error: 'TooManyTokens' });
+    });
+    // 45 bytes that name 2^24 messages on both sides, a Map of them takes over a gigabyte
+    it('a COPYUID answer of 16M messages fits in a 64 MB heap', () => {
+        const result = runCapped(
+            64,
+            `
+            globalThis.handlers = {
+                COPY({ ok }) {
+                    ok('[COPYUID 1 1:16777215 1:16777215] done');
+                }
+            };
+            globalThis.scenario = async client => {
+                await client.mailboxOpen('INBOX');
+                const copied = await client.messageCopy('1:3', 'Archive', { uid: true });
+                return { uidValidity: String(copied.uidValidity), uidMap: !!copied.uidMap };
+            };
+            `
+        );
+        assert.deepEqual(result, { uidValidity: '1', uidMap: false });
+    });
 });

@@ -4,7 +4,9 @@ import {
     getSelectedMailbox,
     reportCommandError,
     getMessageLimit,
+    parseUintValue,
     MAX_COLLECTED_RESPONSES,
+    MAX_UINT32_DIGITS,
     type MessageLimitNotice
 } from '../tools.js';
 import { createImapError } from '../errors.js';
@@ -35,6 +37,18 @@ export interface FetchCommandResult {
     /** Set when the server fetched a part of the messages only (RFC 9738 MESSAGELIMIT) */
     messageLimit?: MessageLimitNotice | undefined;
 }
+
+/**
+ * Whether a row belongs to another message than the only one asked for. Servers send unsolicited
+ * rows during any command, and the caller of a single-message FETCH has no use for them.
+ *
+ * @param message - The formatted row
+ * @param requested - The message number of the command, false when it was not a single one
+ * @param uid - Whether the number is a UID
+ * @returns True when the row can be dropped. A row without a UID may be a part of the answer
+ */
+const isOtherMessage = (message: FetchMessageObject, requested: number | false, uid: boolean | undefined): boolean =>
+    requested !== false && (uid ? !!message.uid && message.uid !== requested : message.seq !== requested);
 
 /**
  * Fetches emails from the server.
@@ -82,6 +96,8 @@ export default async function fetch(
     // in ascending order, which keeps this to one comparison per row rather than a set of every
     // row delivered. The consumer was otherwise given the rows before the throttle twice.
     let maxDelivered = 0;
+
+    const requested = parseUintValue(range.toString(), MAX_UINT32_DIGITS);
 
     for (let retryCount = 0; ; retryCount++) {
         let messages: FetchCommandResult = {
@@ -313,6 +329,8 @@ export default async function fetch(
                             } catch (err) {
                                 consumerError = err as Error;
                             }
+                        } else if (isOtherMessage(formatted, requested, options.uid)) {
+                            return;
                         } else if (messages.list.length >= MAX_COLLECTED_RESPONSES) {
                             // The rows are the server's to send and the memory holding them is
                             // this process's, see MAX_COLLECTED_RESPONSES

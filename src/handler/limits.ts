@@ -36,6 +36,15 @@ export const MAX_RESPONSE_TOKENS = 1000000;
 // result of a hostile answer bounded. Re-exported from tools.ts, where the commands use it.
 export const EXPANDED_RANGE_LIMIT = 0x1000000;
 
+// Most messages a COPYUID answer may name to be turned into a uidMap. A Map entry costs several
+// times the array entry EXPANDED_RANGE_LIMIT was chosen for, and the two sets are a few bytes on
+// the wire. The mailbox size is no usable bound, the server chooses that too.
+export const MAX_UID_MAP_ENTRIES = 0x100000;
+
+// Most messages a UIDONLY session pages through at a time, whatever message limit the server
+// advertises: a page is expanded and sorted in one go. Real limits are a few thousand at most.
+export const MAX_PAGE_SIZE = 0x10000;
+
 // How much of the offending input a parse error carries along. The error travels whole into log
 // entries (pino copies every property of a logged error) and into the rejection of the command
 // the line belonged to, and the line can be as long as the configured line cap.

@@ -5,7 +5,7 @@
 // runner, the way download.ts is built on fetchOne().
 
 import { createImapError } from './errors.js';
-import { iterateRange, packMessageRange, type MessageLimitNotice } from './tools.js';
+import { EXPANDED_RANGE_LIMIT, iterateRange, packMessageRange, type MessageLimitNotice } from './tools.js';
 import type { ImapFlow } from './imap-flow.js';
 import type { ESearchResult, FetchMessageObject, FetchOptions, FetchQueryObject, SearchObject, SearchOptions } from './types.js';
 
@@ -206,6 +206,7 @@ export async function* uidPages(client: ImapFlow, window: UidWindow, limit: numb
  * @param query - Search query
  * @param options - Search options
  * @returns The matching UIDs in ascending order, false when the server refused the search
+ * @throws TooManyResponses when the pages add up to more than EXPANDED_RANGE_LIMIT UIDs
  */
 export async function searchPaged(client: ImapFlow, query: SearchObject, options: SearchOptions): Promise<number[] | false> {
     const limit = client.pagingLimit();
@@ -217,6 +218,11 @@ export async function searchPaged(client: ImapFlow, query: SearchObject, options
     const hasKeys = Object.keys(keys).length > 0;
     const results: number[] = [];
     const add = (uids: number[]) => {
+        // Each answer is bounded on its own, the server chooses how many pages there are. Not cut
+        // short: the result may be the messages to change
+        if (results.length + uids.length > EXPANDED_RANGE_LIMIT) {
+            throw createImapError(`SEARCH returned more than ${EXPANDED_RANGE_LIMIT} messages`, 'TooManyResponses', { command: 'SEARCH' });
+        }
         for (const uid of uids) {
             results.push(uid);
         }

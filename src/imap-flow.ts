@@ -11,6 +11,7 @@ import { PassThrough, type Readable } from 'node:stream';
 import { createConnectionLogger } from './logger.js';
 import * as packageInfo from './package-info.js';
 import { ImapStream } from './handler/imap-stream.js';
+import { MAX_PAGE_SIZE } from './handler/limits.js';
 import { parser, compiler } from './handler/imap-handler.js';
 import { proxyConnection, detachEarlyErrorHandler } from './proxy-connection.js';
 import { ConnectionDeadline } from './connection-deadline.js';
@@ -30,6 +31,7 @@ import {
     packMessageRange,
     normalizePath,
     iterateRange,
+    yieldToEventLoop,
     countRange,
     getColorFlags,
     hasCapability,
@@ -114,6 +116,9 @@ const GREETING_TIMEOUT = 16 * 1000;
 // Status responses that can carry an ALERT response code
 const ALERT_RESPONSES = new Set(['OK', 'NO', 'BAD', 'BYE', 'PREAUTH']);
 const UPGRADE_TIMEOUT = 10 * 1000;
+
+// How many VANISHED UIDs are reported between two yields to the event loop
+const VANISHED_YIELD_INTERVAL = 1000;
 
 const SOCKET_TIMEOUT = 5 * 60 * 1000;
 
@@ -528,6 +533,10 @@ export class ImapFlow extends EventEmitter {
 
     /** Set once `close()` has run */
     isClosed: boolean;
+
+    // UIDs reported from VANISHED lines so far, see VANISHED_YIELD_INTERVAL
+    /** @internal */
+    _vanishedReported = 0;
 
     // Set once emitError() reported an error, through the 'error' event or a pending connect()
     // or STARTTLS rejection. The connection is closing then, and later errors are only logged.
@@ -949,7 +958,8 @@ export class ImapFlow extends EventEmitter {
             secureConnection: this.secureConnection,
             maxLineLength: this.options.maxLineLength,
             maxLiteralSize: this.options.maxLiteralSize,
-            maxResponseSize: this.options.maxResponseSize
+            maxResponseSize: this.options.maxResponseSize,
+            maxResponseTokens: this.options.maxResponseTokens
         });
 
         this.reading = false;
@@ -1572,7 +1582,7 @@ export class ImapFlow extends EventEmitter {
             // Yield to event loop every 10 processed messages to prevent CPU blocking
             processedCount++;
             if (processedCount % 10 === 0) {
-                await new Promise(resolve => setImmediate(resolve));
+                await yieldToEventLoop();
             }
         }
     }
@@ -2323,7 +2333,8 @@ export class ImapFlow extends EventEmitter {
     // only reported (noteMessageLimit()): a server may advertise it and not apply it (Yahoo).
     /** @internal */
     pagingLimit(): number | false {
-        return this.uidOnly ? this.messageLimit : false;
+        let limit = this.uidOnly && this.messageLimit;
+        return limit ? Math.min(limit, MAX_PAGE_SIZE) : false;
     }
 
     // A tagged OK with a MESSAGELIMIT response code (RFC 9738): the command was applied to the
@@ -2386,7 +2397,12 @@ export class ImapFlow extends EventEmitter {
             (first, next) => {
                 // runChunked() only merges results of commands that succeeded
                 let merged = first as CopyResponseObject;
-                for (let [source, target] of (next as CopyResponseObject).uidMap || []) {
+                let { uidMap } = next as CopyResponseObject;
+                if (!uidMap || uidMap.size > (this.pagingLimit() || 0)) {
+                    // none, or more messages than the command addressed
+                    return;
+                }
+                for (let [source, target] of uidMap) {
                     merged.uidMap = merged.uidMap || new Map();
                     merged.uidMap.set(source, target);
                 }
@@ -2521,7 +2537,7 @@ export class ImapFlow extends EventEmitter {
                     processedChunks++;
                     /* c8 ignore next 6 */ // requires 100+ queued chunks in a single pump pass; not reproducible deterministically
                     if (processedChunks % 100 === 0) {
-                        await new Promise(resolve => setImmediate(resolve));
+                        await yieldToEventLoop();
                         if (!this.writeSocket) {
                             break;
                         }
@@ -3156,6 +3172,15 @@ export class ImapFlow extends EventEmitter {
             };
 
             await this.notifyExpunge(payload);
+
+            // Without this a few bytes from one server stall every connection of the process for
+            // seconds. Counted over all lines, short ones would never reach the interval.
+            if (++this._vanishedReported % VANISHED_YIELD_INTERVAL === 0) {
+                await yieldToEventLoop();
+                if (this.isClosed) {
+                    return;
+                }
+            }
         }
     }
 
@@ -5046,7 +5071,7 @@ export class ImapFlow extends EventEmitter {
                 // Yield to event loop periodically to prevent CPU blocking
                 processedCount++;
                 if (processedCount % 5 === 0) {
-                    await new Promise(resolve => setImmediate(resolve));
+                    await yieldToEventLoop();
                 }
 
                 const lock = this.locks.shift() as MailboxLockEntry;

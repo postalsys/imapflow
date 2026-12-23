@@ -7,6 +7,9 @@ import {
     getSelectedMailbox,
     packMessageRange,
     getMessageLimit,
+    isAscending,
+    setElements,
+    yieldToEventLoop,
     type MessageLimitNotice
 } from '../tools.js';
 import { searchCompiler } from '../search-compiler.js';
@@ -16,6 +19,9 @@ import type { ImapFlow } from '../imap-flow.js';
 import type { ImapFlowError } from '../errors.js';
 import type { ImapAttributeList, ImapAttributeNode, ImapCompileNode, ImapResponse } from '../handler/types.js';
 import type { ESearchResult, SearchObject, SearchOptions, SearchReturnOption } from '../types.js';
+
+// How many entries of an ESEARCH ALL set are expanded between two yields to the event loop
+const EXPAND_YIELD_INTERVAL = 0x10000;
 
 /**
  * Options for the SEARCH command
@@ -290,14 +296,15 @@ export default async function search(
                         // expandRange() uses - a hostile server cannot bypass it by inflating
                         // EXISTS first
                         let overBudget = () => esearchAdded >= existsCount() || results.length >= EXPANDED_RANGE_LIMIT;
-                        let add = (value: number) => {
+                        // Resolves false when the connection was closed while it waited
+                        let add = (value: number): Promise<boolean> | true => {
                             results.push(value);
-                            esearchAdded++;
+                            return ++esearchAdded % EXPAND_YIELD_INTERVAL ? true : yieldToEventLoop().then(() => !connection.isClosed);
                         };
                         let resolveId = (part: string) => (part === '*' ? (options.uid ? 0 : existsCount()) : Number(part));
                         let truncated = false;
                         let discarded = false;
-                        sequenceSetLoop: for (let part of parsed.all.split(',')) {
+                        sequenceSetLoop: for (let part of setElements(parsed.all)) {
                             part = part.trim();
                             let colon = part.indexOf(':');
                             if (colon < 0) {
@@ -310,7 +317,10 @@ export default async function search(
                                     truncated = true;
                                     break;
                                 }
-                                add(value);
+                                let added = add(value);
+                                if (added !== true && !(await added)) {
+                                    return;
+                                }
                                 continue;
                             }
                             let first = resolveId(part.substring(0, colon));
@@ -324,7 +334,10 @@ export default async function search(
                                     truncated = true;
                                     break sequenceSetLoop;
                                 }
-                                add(id);
+                                let added = add(id);
+                                if (added !== true && !(await added)) {
+                                    return;
+                                }
                             }
                         }
                         if (truncated || discarded) {
@@ -344,7 +357,10 @@ export default async function search(
         response.next();
         // Sort numerically for consistent, predictable output order, then drop the duplicates
         // in place: servers may repeat numbers across multiple untagged responses
-        results.sort((a, b) => a - b);
+        // Skipped for an ordered answer, the usual case: it can hold millions of numbers
+        if (!isAscending(results)) {
+            results.sort((a, b) => a - b);
+        }
         let unique = 0;
         for (let i = 0; i < results.length; i++) {
             if (!unique || results[i] !== results[unique - 1]) {

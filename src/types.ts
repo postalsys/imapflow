@@ -209,8 +209,8 @@ export interface ImapFlowOptions {
      * costs: each token takes around a hundred bytes of heap while the response is parsed, so a
      * response of many small tokens costs about fifty times its size. Defaults to 1000000, far
      * above any legitimate response (a SEARCH answer of plain numbers is not tokenized and does
-     * not count). Lower it in a memory-limited runtime. `Infinity` disables the limit. Exceeding it
-     * is terminal: the connection fails with error code `TooManyTokens`.
+     * not count). The literals of a response are counted while it is still being received. Lower
+     * it in a memory-limited runtime. `Infinity` disables the limit. Exceeding it is terminal: the connection fails with error code `TooManyTokens`.
      */
     maxResponseTokens?: number | undefined;
     /**
@@ -794,7 +794,10 @@ export interface CopyResponseObject {
     destination: string;
     /** Destination mailbox UIDVALIDITY if server has UIDPLUS extension enabled */
     uidValidity?: bigint | undefined;
-    /** Map of UID values where key is UID in source mailbox and value is the UID for the same message in destination mailbox */
+    /**
+     * Map of UID values where key is UID in source mailbox and value is the UID for the same message in destination mailbox.
+     * Left out when the server names more than 1048576 messages in one answer
+     */
     uidMap?: Map<number, number> | undefined;
 }
 

@@ -1835,6 +1835,22 @@ export function parseUintValue(value: unknown, maxDigits?: number): number | fal
 }
 
 /**
+ * Walks the comma separated elements of a sequence set, the way split(',') lists them. A server
+ * can send megabytes of "1,1,1,...", so the elements are not collected into an array first.
+ *
+ * @param set - IMAP sequence set string
+ * @yields The elements as written
+ */
+export function* setElements(set: string): Generator<string, void, undefined> {
+    let start = 0;
+    for (let end = set.indexOf(','); end >= 0; end = set.indexOf(',', start)) {
+        yield set.slice(start, end);
+        start = end + 1;
+    }
+    yield set.slice(start);
+}
+
+/**
  * Parses an IMAP sequence set string (e.g. "1:3,5,9:7") into its entries, each as the pair of
  * endpoints in the order written: a reversed "9:7" stays reversed, and iterateRange() walks it
  * downwards. Entries with an endpoint that is not a valid nz-number are skipped - the input may
@@ -1842,34 +1858,32 @@ export function parseUintValue(value: unknown, maxDigits?: number): number | fal
  * bound.
  *
  * @param range - IMAP sequence set string, or whatever the response parser produced for it
- * @returns The validated entries
+ * @yields The validated entries, one at a time: a set can be megabytes of "1,1,1,..."
  */
-function parseRangeEntries(range: unknown): Array<[number, number]> {
-    let entries: Array<[number, number]> = [];
+function* parseRangeEntries(range: unknown): Generator<[number, number], void, undefined> {
     // Callers pass whatever the response parser produced for the sequence set, and a
     // malformed response can leave that as `false` (e.g. a VANISHED response carrying
     // only the (EARLIER) tag). Nothing to expand then, and throwing here would abort
     // the handler for the rest of the response.
     if (typeof range !== 'string') {
-        return entries;
+        return;
     }
-    for (let entry of range.split(',')) {
+    for (let entry of setElements(range)) {
         entry = entry.trim();
         let colon = entry.indexOf(':');
         if (colon < 0) {
             let value = Number(entry);
             if (isValidSequenceValue(value)) {
-                entries.push([value, value]);
+                yield [value, value];
             }
             continue;
         }
         let first = Number(entry.substring(0, colon));
         let second = Number(entry.slice(colon + 1));
         if (isValidSequenceValue(first) && isValidSequenceValue(second)) {
-            entries.push([first, second]);
+            yield [first, second];
         }
     }
-    return entries;
 }
 
 /**
@@ -1959,6 +1973,29 @@ export function getDecoder(charset?: string | undefined, maxBytes?: number | und
 }
 
 /**
+ * Whether the numbers never decrease.
+ *
+ * @param list - Numbers to check
+ * @returns True when sorting the list would not change it
+ */
+export function isAscending(list: number[]): boolean {
+    for (let i = 1; i < list.length; i++) {
+        if (list[i] < list[i - 1]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * Lets timers, sockets and the other connections of the process run. For loops whose length the
+ * server chooses: awaiting a settled promise only reaches the microtask queue.
+ *
+ * @returns Resolves on a later turn of the event loop
+ */
+export const yieldToEventLoop = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
+
+/**
  * Packs an array of message sequence numbers into a compact IMAP range string
  * (e.g. [1,2,3,5,7,8] becomes "1:3,5,7:8").
  *
@@ -1977,9 +2014,11 @@ export function packMessageRange(list: number | number[] | null | undefined): st
         return '';
     }
 
-    // Deduplicate before sorting so that repeated values do not produce
-    // overlapping/non-canonical tokens (e.g. [1,1,2,3] -> "1:3", not "1,1:3").
-    items = Array.from(new Set(items)).sort((a, b) => a - b);
+    // A SEARCH result is ascending already and can hold millions of entries, so it is only copied
+    // when it has to be sorted
+    if (!isAscending(items)) {
+        items = items.slice().sort((a, b) => a - b);
+    }
 
     // One forward pass: a run of consecutive values is written out as soon as it ends. The runs
     // used to be built with unshift(), which copies the array on every call, so packing a large
@@ -1990,7 +2029,8 @@ export function packMessageRange(list: number | number[] | null | undefined): st
     let prev = start;
     for (let i = 1; i <= items.length; i++) {
         let value = items[i];
-        if (i < items.length && value === prev + 1) {
+        // A repeated value belongs to the run as well: [1,1,2,3] -> "1:3", not "1,1:3"
+        if (i < items.length && (value === prev || value === prev + 1)) {
             prev = value;
             continue;
         }

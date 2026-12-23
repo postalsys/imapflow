@@ -250,6 +250,52 @@ describe('parser-limits', () => {
     });
     // Every token costs a tree node and an attribute object, so a line of many small tokens takes
     // far more heap than its byte size; the token count is bounded on its own
+    it('Parser limits: literals are counted against maxResponseTokens before the response is complete', async () => {
+        const { payloads, error }: any = await runStream({ maxResponseTokens: 10 }, (stream: any) => stream.write(Buffer.from('* OK ' + '{0}\r\n'.repeat(11))));
+        assert.equal(error?.code, 'TooManyTokens');
+        assert.equal(error.maxSize, 10);
+        assert.deepEqual(payloads, []);
+    });
+    it('Parser limits: other work gets a turn while the consumer is busy with buffered input', async () => {
+        const stream = new ImapStream({ cid: 'test' });
+        let handled = 0;
+        let handledBefore = 0;
+        const done = new Promise<void>(resolve => {
+            stream.on('readable', () => {
+                let cmd: any;
+                while ((cmd = stream.read()) !== null) {
+                    // a consumer that takes 30 ms for every response
+                    const until = Date.now() + 30;
+                    while (Date.now() < until);
+                    if (++handled === 5) {
+                        resolve();
+                    }
+                    cmd.next();
+                }
+            });
+        });
+        for (let i = 0; i < 5; i++) {
+            stream.write(Buffer.from('* OK x\r\n'));
+        }
+        setImmediate(() => (handledBefore = handled));
+        await done;
+        stream.destroy();
+        assert.ok(handledBefore > 0 && handledBefore < 5, `${handledBefore} responses were handled first`);
+    });
+    it('Parser limits: a marker split over chunks counts the same', async () => {
+        const { error }: any = await runStream({ maxResponseTokens: 2 }, (stream: any) => {
+            for (const byte of Buffer.from('* OK ' + '{1}\r\nx'.repeat(3))) {
+                stream.write(Buffer.from([byte]));
+            }
+        });
+        assert.equal(error?.code, 'TooManyTokens');
+    });
+    it('Parser limits: the literal count starts over with every response', async () => {
+        const response = '* OK ' + '{0}\r\n'.repeat(10) + 'end\r\n';
+        const { payloads, error }: any = await runStream({ maxResponseTokens: 10 }, (stream: any) => stream.end(Buffer.from(response.repeat(3))));
+        assert.equal(error, null);
+        assert.equal(payloads.length, 3);
+    });
     it('Parser limits: a response exactly at maxResponseTokens is accepted', async () => {
         const parsed = await parser('* CAPABILITY A B C', { maxResponseTokens: 3 });
         assert.equal(parsed.attributes!.length, 3);
