@@ -1720,7 +1720,18 @@ export function formatFlag(flag: string): string | false {
  * @returns True if the flag is allowed
  */
 export function canUseFlag(mailbox: MailboxObject | false | null | undefined, flag: string): boolean {
-    return !mailbox || !mailbox.permanentFlags || mailbox.permanentFlags.has('\\*') || mailbox.permanentFlags.has(flag);
+    if (!mailbox || !mailbox.permanentFlags || mailbox.permanentFlags.has('\\*')) {
+        return true;
+    }
+    // Flags are atoms and compare case-insensitively (RFC 9051 section 9), so
+    // the casing a server used in PERMANENTFLAGS must not matter here.
+    let wanted = flag.toLowerCase();
+    for (let permanentFlag of mailbox.permanentFlags) {
+        if (typeof permanentFlag === 'string' && permanentFlag.toLowerCase() === wanted) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /**
