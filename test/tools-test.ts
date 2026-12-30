@@ -510,6 +510,15 @@ describe('tools', () => {
         assert.equal(tools.canUseFlag(mailbox as any, '\\Flagged'), true);
         assert.equal(tools.canUseFlag(mailbox as any, '\\Deleted'), false);
     });
+    it('Tools: canUseFlag matches permanent flags case-insensitively', () => {
+        // Flags are atoms and compare case-insensitively (RFC 9051 section 9),
+        // so a server reporting PERMANENTFLAGS in lowercase still permits the
+        // canonically capitalized flag that formatFlag() produces.
+        let mailbox: any = { permanentFlags: new Set(['\\seen', '$label1']) };
+        assert.equal(tools.canUseFlag(mailbox, '\\Seen'), true);
+        assert.equal(tools.canUseFlag(mailbox, '$Label1'), true);
+        assert.equal(tools.canUseFlag(mailbox, '\\Deleted'), false);
+    });
     it('Tools: canUseFlag with no permanent flags', () => {
         let mailbox: any = { permanentFlags: null };
         assert.equal(tools.canUseFlag(mailbox, '\\Seen'), true);
