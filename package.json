@@ -91,7 +91,7 @@
         "readable-stream": "4.8.0",
         "recheck": "4.6.2",
         "string_decoder": "1.4.0",
-        "tsx": "4.23.16",
+        "tsx": "4.23.18",
         "types-node-legacy": "npm:@types/node@20.0.0",
         "typescript": "6.0.3",
         "typescript-eslint": "8.79.0",
