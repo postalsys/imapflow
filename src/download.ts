@@ -899,7 +899,9 @@ export async function downloadMessageParts(
                 entry.content = entry.content ? libbase64.decode(entry.content.toString()) : null;
                 break;
             case 'quoted-printable':
-                entry.content = entry.content ? libqp.decode(entry.content.toString()) : null;
+                // latin1 keeps every byte as it is: a part may carry raw 8-bit text in spite of its
+                // encoding, and as UTF-8 a byte that is not valid there would be replaced
+                entry.content = entry.content ? libqp.decode(entry.content.toString('latin1')) : null;
                 break;
             default:
             // keep as is, already a buffer
