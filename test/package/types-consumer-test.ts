@@ -174,7 +174,7 @@ export async function run(): Promise<void> {
             full.meta.contentType;
             download.content.on('data', () => {});
         }
-        const many = await client.downloadMany('1', ['2', '3'], { uid: true, binary: true });
+        const many = await client.downloadMany('1', ['2', '3'], { uid: true, binary: true, decodeText: true });
         Object.keys(many).forEach(part => many[part].content);
 
         const created = await client.mailboxCreate(['Parent', 'Child']);

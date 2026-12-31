@@ -826,6 +826,8 @@ export class ImapFlow extends EventEmitter {
     declare greeting: string | undefined;
     /** Reason text of the server's BYE response, if the server closed the session */
     declare byeReason: string | undefined;
+    /** Response code of the server's BYE response, such as `OVERQUOTA` or `UNAVAILABLE`, if it had one */
+    declare byeCode: string | undefined;
     /** Negotiated TLS session details, `false` for a cleartext connection */
     declare tls: TlsInfo | false | undefined;
     /**
@@ -2996,6 +2998,7 @@ export class ImapFlow extends EventEmitter {
                 .join(' ');
 
         this.byeReason = reason || 'Server closed connection';
+        this.byeCode = getStatusCode(parsed) || undefined;
         this.untaggedHandlers.BYE = null;
         this.state = this.states.LOGOUT;
 
@@ -3716,6 +3719,9 @@ export class ImapFlow extends EventEmitter {
         const error = this.createConnectionError('NoConnection', 'Connection not available', meta);
         if (byeReason) {
             error.reason = byeReason;
+            if (this.byeCode) {
+                error.reasonCode = this.byeCode;
+            }
         }
         return error;
     }
@@ -3897,6 +3903,9 @@ export class ImapFlow extends EventEmitter {
             // connection was closed by an untagged BYE, so the caller sees why.
             if (this.byeReason) {
                 err.reason = this.byeReason;
+                if (this.byeCode) {
+                    err.reasonCode = this.byeCode;
+                }
             }
             // Synchronous rejection is safe: connectPromise was built by guardedPromise(),
             // so the rejection is already observed. close() is synchronous, so all cleanup
@@ -4911,7 +4920,7 @@ export class ImapFlow extends EventEmitter {
      *
      * @param range UID or sequence number for the message to fetch
      * @param parts A list of bodystructure parts
-     * @param options Download options
+     * @param options Download options. Set `decodeText` to read text parts, otherwise only the transfer encoding is removed
      * @returns Download data object, keyed by part
      *
      * @example

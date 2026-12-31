@@ -186,6 +186,21 @@ describe('imapkit server changes: unsolicited output', () => {
         assert.equal(client.byeReason, 'Server maintenance');
     });
 
+    it('the response code of a BYE is reported next to its reason', async t => {
+        const kit = await startImapKit(t, { server: { plugins: PLUGINS, storage: STORAGE } });
+        const client = await kit.connect();
+        await client.mailboxOpen('INBOX');
+        assert.equal(client.byeCode, undefined);
+        // what Gmail sends to an account past its limits
+        kit.script.add({ on: 'command', command: 'NOOP', send: '* BYE [OVERQUOTA] Account exceeded command or bandwidth limits.\r\n', close: true });
+        const closing = closed(client);
+        await client.noop().catch(() => false);
+        await closing;
+        assert.equal(client.byeReason, 'Account exceeded command or bandwidth limits.');
+        assert.equal(client.byeCode, 'OVERQUOTA');
+        await assert.rejects(client.fetchOne('1', { uid: true }), (err: any) => err.reason === client.byeReason && err.reasonCode === 'OVERQUOTA');
+    });
+
     it('a disconnect while a download waits for its consumer fails the download as a lost connection', async t => {
         const raw = rfc822('large', 'x'.repeat(300 * 1024));
         const kit = await startImapKit(t, { server: { plugins: PLUGINS, storage: { INBOX: { messages: [{ raw }] } } } });

@@ -139,6 +139,8 @@ export interface ImapFlowError extends Error {
     _err?: Error | undefined;
     /** Server BYE reason */
     reason?: string | undefined;
+    /** Response code of the server's BYE, such as `OVERQUOTA` or `UNAVAILABLE`, set next to `reason` */
+    reasonCode?: string | undefined;
     /** Set when a mailbox could not be selected because it does not exist */
     mailboxMissing?: boolean | undefined;
     /** Id of the mailbox lock that timed out */

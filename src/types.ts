@@ -761,10 +761,16 @@ export interface DownloadOptions {
 }
 
 /**
- * Options for downloadMany(): the download() options without `chunkSize`, as the parts come in one FETCH, and without
- * `decodeText`, as downloadMany() only removes the transfer encoding and never converts text
+ * Options for downloadMany(): the download() options without `chunkSize`, as the parts come in one FETCH. `maxBytes`
+ * limits each part as it is sent by the server, before its transfer encoding is removed
  */
-export type DownloadManyOptions = Pick<DownloadOptions, 'uid' | 'maxBytes' | 'binary'>;
+export interface DownloadManyOptions extends Pick<DownloadOptions, 'uid' | 'maxBytes' | 'binary'> {
+    /**
+     * If true then inline text parts are decoded as download() decodes them: `format=flowed` lines are unwrapped and the
+     * charset is converted to UTF-8. Defaults to false, which removes only the transfer encoding
+     */
+    decodeText?: boolean | undefined;
+}
 
 export interface DownloadManyPart {
     meta: DownloadMeta;

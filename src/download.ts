@@ -217,6 +217,74 @@ function normalizeTransferEncoding(value: string): string {
     return value.toLowerCase().trim();
 }
 
+/** Whether a part is text to read rather than a file, which is what `decodeText` applies to */
+const isInlineText = (meta: DownloadMeta, part?: string | undefined): boolean =>
+    (!meta.disposition || meta.disposition === 'inline') &&
+    (['text/html', 'text/plain', 'text/x-amp-html'].includes(meta.contentType as string) || (part === '1' && !meta.contentType));
+
+/**
+ * The stages that turn the content of a text part, its transfer encoding already removed, into
+ * UTF-8 text. Sets `meta.charset` to what the output is in.
+ *
+ * @param client - Connection the part comes from, for its logger
+ * @param meta - Content metadata of the part
+ * @param maxBytes - Bound of the stages that buffer their whole input
+ * @returns The stages in order, none for text that needs no conversion
+ */
+function createTextStages(client: ImapFlow, meta: DownloadMeta, maxBytes: number): Transform[] {
+    let stages: Transform[] = [];
+
+    // RFC 3676 format=flowed text: unwrap soft line breaks
+    if (meta.flowed) {
+        // FlowedDecoder buffers its whole input before emitting, and being third party it
+        // carries no bound of its own, so bound what it can ever be handed. Unwrapping only
+        // removes bytes, so capping its input at maxBytes cannot push the delivered output
+        // above the cap either.
+        stages.push(new LimitedPassthrough({ maxBytes }));
+        stages.push(new FlowedDecoder(meta.delSp ? { delSp: true } : {}) as unknown as Transform);
+    }
+
+    // Convert non-UTF-8 charsets to UTF-8 via a streaming decoder.
+    // ASCII and UTF-8 need no conversion. Unknown charsets are left as-is.
+    let charset = meta.charset;
+    if (charset && !['ascii', 'usascii', 'utf8'].includes(charset.toLowerCase().replace(/[^a-z0-9]+/g, ''))) {
+        try {
+            let decoder = getDecoder(charset, maxBytes);
+            // Safety listener attached first so the decoder always has at least
+            // one 'error' listener. Prevents Node.js from throwing
+            // ERR_UNHANDLED_ERROR if a later pipe setup step throws and leaves
+            // the source-forwarding closure attached without a downstream
+            // listener wired up. Any real listener the caller attaches still
+            // fires in addition to this one.
+            decoder.on('error', err => {
+                client.log.warn({ err, charset, cid: client.id });
+            });
+            stages.push(decoder);
+            // force to utf-8 for output
+            meta.charset = 'utf-8';
+        } catch {
+            // do not decode charset
+        }
+    }
+
+    return stages;
+}
+
+/** Runs a buffer through a chain of stages */
+function runStages(content: Buffer, stages: Transform[]): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+        let chunks: Buffer[] = [];
+        let output = stages.reduce((source, stage) => source.pipe(stage));
+        for (let stage of stages) {
+            stage.on('error', reject);
+        }
+        // a charset decoder emits strings
+        output.on('data', (chunk: Buffer | string) => chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk));
+        output.on('end', () => resolve(Buffer.concat(chunks)));
+        stages[0].end(content);
+    });
+}
+
 /**
  * Implements ImapFlow.download(), see its documentation
  *
@@ -526,42 +594,12 @@ export async function downloadMessage(
         return stage;
     };
 
-    let isTextNode = ['text/html', 'text/plain', 'text/x-amp-html'].includes(meta.contentType as string) || (part === '1' && !meta.contentType);
-    if (downloadOptions.decodeText !== false && (!meta.disposition || meta.disposition === 'inline') && isTextNode) {
-        // RFC 3676 format=flowed text: unwrap soft line breaks
-        if (meta.flowed) {
-            // FlowedDecoder buffers its whole input before emitting, and being third party it
-            // carries no bound of its own, so bound what it can ever be handed. Unwrapping only
-            // removes bytes, so capping its input at maxBytes cannot push the delivered output
-            // above the cap either.
-            limiters.push(pipeStage(new LimitedPassthrough({ maxBytes })));
-
-            pipeStage(new FlowedDecoder(meta.delSp ? { delSp: true } : {}) as unknown as Transform);
-        }
-
-        // Convert non-UTF-8 charsets to UTF-8 via a streaming decoder.
-        // ASCII and UTF-8 need no conversion. Unknown charsets are left as-is.
-        if (meta.charset && !['ascii', 'usascii', 'utf8'].includes(meta.charset.toLowerCase().replace(/[^a-z0-9]+/g, ''))) {
-            try {
-                let decoder = getDecoder(meta.charset, maxBytes);
-                // Safety listener attached first so the decoder always has at least
-                // one 'error' listener. Prevents Node.js from throwing
-                // ERR_UNHANDLED_ERROR if a later pipe setup step throws and leaves
-                // the source-forwarding closure attached without a downstream
-                // listener wired up. Any real listener the caller attaches still
-                // fires in addition to this one.
-                decoder.on('error', err => {
-                    client.log.warn({ err, charset: meta.charset, cid: client.id });
-                });
-                // The Japanese decoder buffers its whole input as well, and reports the same
-                // `limited` flag the limiters do so the fetch loop can stop once it is full.
-                // A streaming decoder has no such flag, which reads as false and is correct.
-                limiters.push(pipeStage(decoder));
-                // force to utf-8 for output
-                meta.charset = 'utf-8';
-            } catch {
-                // do not decode charset
-            }
+    if (downloadOptions.decodeText !== false && isInlineText(meta, part)) {
+        for (let stage of createTextStages(client, meta, maxBytes)) {
+            // The Japanese decoder buffers its whole input as well, and reports the same
+            // `limited` flag the limiters do so the fetch loop can stop once it is full.
+            // A streaming decoder has no such flag, which reads as false and is correct.
+            limiters.push(pipeStage(stage) as { limited?: boolean | undefined });
         }
     }
 
@@ -905,6 +943,14 @@ export async function downloadMessageParts(
                 break;
             default:
             // keep as is, already a buffer
+        }
+
+        if (downloadOptions.decodeText && entry.content && isInlineText(meta, part)) {
+            // the content is within maxBytes already
+            let stages = createTextStages(client, meta, Infinity);
+            if (stages.length) {
+                entry.content = await runStages(entry.content, stages);
+            }
         }
     }
 
