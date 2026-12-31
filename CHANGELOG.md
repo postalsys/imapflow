@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.16.0](https://github.com/postalsys/imapflow/compare/v2.15.3...v2.16.0) (2026-12-31)
+
+
+### Features
+
+* read text parts with downloadMany(), and report the response code of a BYE ([b66ea3c](https://github.com/postalsys/imapflow/commit/b66ea3cc1ff3088bd37798614900829f4a12c805))
+
+
+### Bug Fixes
+
+* keep raw 8-bit bytes of quoted-printable parts in downloadMany() ([421c04a](https://github.com/postalsys/imapflow/commit/421c04a63a121a2f1d35ed6b2ad66e9bef4bfccc))
+
 ## [2.15.3](https://github.com/postalsys/imapflow/compare/v2.15.2...v2.15.3) (2026-12-29)
 
 
